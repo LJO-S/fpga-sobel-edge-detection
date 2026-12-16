@@ -1,0 +1,9 @@
+numpy
+matplotlib
+PySide6
+pyqtgraph
+vunit_hdl
+pytest
+mss
+Pillow
+opencv-python-headless

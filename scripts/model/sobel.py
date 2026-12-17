@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from scripts.model.config import Config
+
 # =============================================================================
 # Gaussian and Sobel kernels
 Gaussian3x3 = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], dtype=np.int32)
@@ -53,11 +55,12 @@ K_8DIR = (G0, G45, G90, G135)
 # =============================================================================
 def load_image(a_path):
     """
-    Load an image from a file path and return as a numpy array
+    Load an image from a file path and return as an H x W x 3 uint8 RGB array.
     """
     from PIL import Image
 
-    img = Image.open(a_path)
+    # convert("RGB") normalises palette ("P"), gray+alpha ("LA"), 16-bit and RGBA files
+    img = Image.open(a_path).convert("RGB")
     return np.array(img)
 
 
@@ -147,7 +150,7 @@ def sobel_2d_magnitude(a_g):
 
 
 # =============================================================================
-def sobel_8d_magnitude(a_g, a_mode="sum"):
+def sobel_8d_magnitude(a_g, a_mode="max"):
     """
     Return the 8-direction strength from the (g0, g45, g90, g135) tuple of sobel_8d.
 
@@ -200,12 +203,65 @@ def sobel_8d_dir(a_g):
 
 
 # =============================================================================
-def process():
-    pass
+def border_width(a_config: Config):
+    """
+    Width of the invalid output band: Sobel kernel radius, plus blur radius if blur ran before it.
+    """
+    kernel = Gx if a_config.KERNEL == 0 else G0
+    return kernel.shape[0] // 2 + (Gaussian3x3.shape[0] // 2 if a_config.BLUR else 0)
 
 
 # =============================================================================
+def zero_border(a_image, a_width):
+    """
+    Return a copy of a_image with a band of a_width rows/columns zeroed on every side.
+    """
+    assert a_width >= 1  # out[-0:] would select everything
+    out = a_image.copy()
+    out[:a_width] = 0
+    out[-a_width:] = 0
+    out[:, :a_width] = 0
+    out[:, -a_width:] = 0
+    return out
 
 
-if __name__ == "__main__":
-    print("Hello world!")
+# =============================================================================
+def process(a_image, a_config: Config):
+    if a_config.BLUR:
+        a_image = blur3x3(a_image)
+    if a_config.KERNEL == 0:
+        g = sobel_2d(a_image)
+        strength = sobel_2d_magnitude(g)
+        direction = sobel_2d_dir(g)
+    else:
+        g = sobel_8d(a_image)
+        strength = sobel_8d_magnitude(g, a_mode="max")
+        direction = sobel_8d_dir(g)
+    # post proc
+    post_proc = postprocess(
+        strength, direction, a_config.THRESHOLD, a_config.GAIN_SHIFT, a_config.OUT_FMT
+    )
+    # zero border band
+    return zero_border(post_proc, border_width(a_config))
+
+
+# =============================================================================
+def postprocess(a_strength, a_dir, a_threshold, a_gain_shift, a_out_fmt: int):
+    """
+    Strength and direction to output byte (uint8, same shape as the inputs).
+
+    Zero strength below a_threshold (raw units), shift right by a_gain_shift, then
+    a_out_fmt 1: min(v, 255); a_out_fmt 0: min(v, 31) << 3 | direction, 0 where v == 0.
+    """
+    strength = np.where(a_strength >= a_threshold, a_strength >> a_gain_shift, 0)
+    if a_out_fmt == 1:
+        strength = np.clip(strength, 0, 255).astype(np.uint8)
+        return strength
+    else:
+        # 5-bit strength (clipped to 31) in bits [7:3] and the 3-bit direction in bits [2:0]
+        strength = np.clip(strength, 0, 31).astype(np.uint8)
+        packed = strength << 3 | np.where(strength > 0, a_dir & 7, 0)
+        return packed.astype(np.uint8)
+
+
+# =============================================================================

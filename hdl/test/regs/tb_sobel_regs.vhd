@@ -101,7 +101,7 @@ begin
     -- ==========================================================================
     test_runner_watchdog(runner, 100 us);
     -- ==========================================================================
-    -- Counts clock cycles with o_soft_reset HI
+    -- Counts clks with o_soft_reset HI
     p_soft_reset_mon : process (s_axi_aclk)
     begin
         if rising_edge(s_axi_aclk) then
@@ -112,8 +112,6 @@ begin
     end process p_soft_reset_mon;
     -- ==========================================================================
     -- Sole driver of i_pending_cfg_ready / i_err_len.
-    --  tb_arm_*   : 1-clk pulse high at the edge where the pending AXI write lands
-    --  tb_pulse_* : plain 1-clk pulse
     p_pulse_drv : process
     begin
         i_pending_cfg_ready <= '0';
@@ -131,7 +129,7 @@ begin
                     i_err_len <= '1';
                 end if;
                 wait until rising_edge(s_axi_aclk);
-                -- non-vacuity: pulse really coincides with the landing edge
+
                 check(
                 (s_axi_awready = '1') and (s_axi_awvalid = '1') and (s_axi_wvalid = '1') and
                 (s_axi_awaddr = tb_arm_addr),
@@ -419,7 +417,7 @@ begin
             wait_clock(s_axi_aclk, 2);
         end procedure;
 
-        -- arm right before the target write & finish after it
+        -- arm before target write & finish after
         procedure drv_arm (signal flag : out std_logic; addr : in std_logic_vector(7 downto 0)) is
         begin
             tb_arm_addr <= addr;
@@ -608,7 +606,7 @@ begin
             drv_pulse(tb_pulse_ready);
             check_pending(C_CFG_B, '0', "after ready");
             read_check(C_REG_STATUS, f_status('0', '0', '0'), "STATUS after ready");
-            -- staging change does not touch pending
+            -- staging change leaves pending
             write_cfg(C_CFG_C);
             check_pending(C_CFG_B, '0', "staged C after ready");
             read_check_cfg(C_CFG_C, "staging after ready");
@@ -618,7 +616,7 @@ begin
             axi_commit;
             check_pending(C_CFG_A, '1', "commit A");
             write_cfg(C_CFG_B);
-            -- ready pulse aligned to landing edge of COMMIT write -> commit wins
+            -- ready pulse aligned to COMMIT write landing edge -> commit wins
             drv_arm(tb_arm_ready, C_REG_COMMIT(7 downto 0));
             axi_commit;
             drv_arm_finish(tb_arm_ready);

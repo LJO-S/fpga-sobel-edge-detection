@@ -3,12 +3,6 @@
 -- Date:
 -- Description: Registers for the Sobel edge detection core.
 --              Used by the AXI4 Lite interface.
---
---              Config path: AXI writes -> staging -> (write 1 to COMMIT) -> pending.
---              Core latches pending -> active at frame start and pulses
---              i_pending_cfg_ready. valid = committed but not yet taken
---              (STATUS.cfg_pending). Commit wins over ready in same cycle.
---              Reads return staging. COMMIT and SOFT_RESET read 0.
 ----------------------------------------------------------------------
 
 library ieee;

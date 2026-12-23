@@ -14,7 +14,7 @@ Files
 
 src:
 - [x] `sobel_pkg`
-- [ ] `line_buffer`
+- [x] `line_buffer`
 - [ ] `window_5x5`
 - [ ] `sobel_std`
 - [ ] `sobel_core`

@@ -172,7 +172,7 @@ if args.synth:
     if (root / project_name).exists():
         rmtree(root / project_name)
     tcl_script = (
-        Path(__file__).parent / ".." / "scripts" / "tcl" / "generate_project.tcl"
+        Path(__file__).parent / ".." / ".." / "scripts" / "tcl" / "generate_project.tcl"
     )
     try:
         run_vivado(

@@ -113,6 +113,10 @@ config packet ───────────── UDP ─▶ UIO mmap regist
 - **DMA error recovery** (2026-12-17): reset, no separate abort port. PS resets DMA (DMACR.Reset) and
   core (`i_reset`; Claude proposal: driven by soft-reset bit in CTRL).
 - **PL clock** (2026-12-19): 125 MHz (IO PLL/8, exact).
+- **Backpressure** (2026-12-20): line_buffer has no stall/CE (2 beats in flight). FIFO absorbs
+  in-flight beats, probably in sobel_core.
+- **Line buffer depth** (2026-12-20): `G_DATA_DEPTH` 2048 default. `i_line_width` port is
+  `ceil(log2(DEPTH+1))` bits so W = DEPTH fits.
 - **Preview defaults** (2026-12-17): THRESHOLD 64, GAIN_SHIFT 4 (`scripts/model/preview.py`). 8-dir is
   ~2.5× brighter than std at same shift.
 

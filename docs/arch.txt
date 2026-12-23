@@ -1,0 +1,47 @@
+PC (PySide6):
+GUI (screen region or image file + live parameters)
++
+config (blur, kernel, threshold, gain, out format)
+    |
+    scale + rgb2gray (0.299 * R + 0.587 * G + 0.114 * B)
+    |
+    UDP over Ethernet (rows + config)
+    |
+    --->PS (PetaLinux, C app):
+        |
+        config -> AXI-Lite regs (staging --COMMIT--> pending)
+            +
+        rows -> frame buffer in DDR
+        |
+        frame complete -> start DMA
+        |
+        --->PL (125 MHz, AXI-Stream 8 bit, 1 px/clk):
+            |
+            DMA MM2S
+            |
+            latch pending config at frame start
+            |
+            Blur 3x3 (on/off)
+            |
+            4 line buffers -> 5x5 window
+            |
+            Sobel: std 3x3 (Gx, Gy) or 8-dir 5x5 (max |Gd|)
+            |
+            strength + direction (8 sectors, no atan)
+            |
+            threshold -> gain shift -> pack
+            |
+            FIFO (tready backpressure)
+            |
+            DMA S2MM
+            |
+        <---
+        |
+        DMA done -> result frame
+        |
+        UDP result rows + status
+        |
+    <---
+    |
+    render side by side (original | edges colored by direction)
+

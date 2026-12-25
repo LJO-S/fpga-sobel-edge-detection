@@ -32,6 +32,7 @@ import sys
 # Imports
 sys.path.insert(0, str((Path(__file__).parent / ".." / "..").resolve()))
 from scripts.model.gen_pkgs import PKG_DIR, write_config_vhdl, write_regs_vhdl
+from scripts.synth_and_test.sobel_checker import kernel_checker
 
 
 # ============================================================
@@ -159,6 +160,14 @@ for _depth in (2, 4):
     lib.test_bench("line_buffer_tb").add_config(
         name=f"depth{_depth}", generics=dict(G_BUFFER_DEPTH=_depth)
     )
+
+# -----------------
+# Kernel
+# -----------------
+_checker = kernel_checker(0)
+lib.test_bench("kernel_tb").add_config(
+    name="sobel_2d", pre_config=_checker.pre_config, post_check=_checker.post_check
+)
 
 # ============================================================
 VU.add_compile_option("modelsim.vcom_flags", ["+acc=npr", '+cover="sbcef'])

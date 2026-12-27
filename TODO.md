@@ -24,12 +24,13 @@ Check: `source ~/petalinux/2023.2/settings.sh` gives no errors
 
 ### 2. Vivado: PS only
 - [x] Get Zybo Z7-10 board files
-- [ ] New project + block design with only ZYNQ7 PS. Run block automation with board preset
-- [ ] Confirm on: ENET0 + MDIO, UART1, SD0
-- [ ] FCLK0 = 125 MHz. Actual must show 125.000
-- [ ] Turn off M_AXI_GP0
-- [ ] HDL wrapper -> bitstream -> export hardware (include bitstream) = XSA
-- [ ] Export block design to `scripts/tcl/` so project can be rebuilt
+- [x] New project + block design with only ZYNQ7 PS. Run block automation with board preset
+- [x] Confirm on: ENET0 + MDIO, UART1, SD0
+- [x] FCLK0 = 125 MHz. Actual must show 125.000
+- [x] Turn off M_AXI_GP0
+- [x] HDL wrapper -> bitstream -> export hardware (include bitstream) = XSA
+- [x] Export block design to `scripts/tcl/` so project can be rebuilt
+- [ ] [PC] Bring `local/zybo_ps/system.xsa` (or rebuild it from script)
 
 Check: `.xsa` exists and validation gives no errors
 
@@ -85,27 +86,27 @@ Pass: 125 Mbit/s or more each way at same time, loss < 0.5 %
 Goal: core honours whole `Config` and stays bit-exact.
 Part 1 and 2 now (no PC needed). Part 3-5 after PetaLinux.
 
-### 1. `post_proc.vhd`
-- [ ] In: strength (12), dir (3), valid + threshold, gain_shift, out_fmt. Out: byte, valid
-- [ ] `strength < threshold` -> 0. Compare all 16 threshold bits and do it before shift
-- [ ] `v = strength >> gain_shift`
-- [ ] `out_fmt=1`: `min(v, 255)`
-- [ ] `out_fmt=0`: `min(v, 31) << 3 | dir`. Whole byte 0 if `v = 0`
-- [ ] Wire into core. Replaces clipping in `p_output`. Border zeroing stays there
+### 1. `post_processing.vhd`
+- [x] In: strength (12), dir (3), valid + threshold, gain_shift, out_fmt. Out: byte, valid
+- [x] `strength < threshold` -> 0. Compare all 16 threshold bits and do it before shift
+- [x] `v = strength >> gain_shift`
+- [x] `out_fmt=1`: `min(v, 255)`
+- [x] `out_fmt=0`: `min(v, 31) << 3 | dir`. Whole byte 0 if `v = 0`
+- [x] Wire into core. Replaces clipping in `p_output`. Border zeroing stays there
 
 ### 2. Tests
-- [ ] `frames.txt`: add blur, kernel, threshold, gain_shift, out_fmt per frame
-- [ ] TB drives them instead of fixed values
-- [ ] `core_checker` uses config per frame instead of `CFG`
-- [ ] Cycle formula: `+ 9` grows with each new pipeline stage
-- [ ] Frames: threshold 100 + gain 3 for both out_fmt. Flat image -> 0. Hard step at gain 0 -> 255 (248 for out_fmt 0)
-- [ ] Lena with out_fmt 0, coloured by direction
+- [x] `frames.txt`: add blur, kernel, threshold, gain_shift, out_fmt per frame
+- [x] TB drives them instead of fixed values
+- [x] `core_checker` uses config per frame instead of `CFG`
+- [x] Cycle formula: `2W + 2 + 11`
+- [x] Frames: threshold 100 + gain 3 (both out_fmt), threshold 4096, max pixel 1, gain 8
+- [x] Lena with default config, coloured by direction
 
 ### 3. Blur
 - [ ] 2 line buffers (`line_buffer` with `G_BUFFER_DEPTH` 2) + 3x3 window
 - [ ] `[1 2 1; 2 4 2; 1 2 1] >> 4` (truncate)
 - [ ] Always runs. Off = center pixel with same latency
-- [ ] `w_flush_len` = 3W + 3
+- [ ] `w_flush_len` = 3W + 3. Update cycle formula in checker
 - [ ] `C_BORDER` -> signal: std 1, 8-dir 2, +1 if blur
 - [ ] Beats in flight must stay under 32 (half FIFO)
 
@@ -113,7 +114,7 @@ Part 1 and 2 now (no PC needed). Part 3-5 after PetaLinux.
 - [ ] Same ports and latency (4 clk) as `sobel_2d`
 - [ ] Kernels from model (`K_8DIR`). Gradients 13 bit signed
 - [ ] Strength = max |Gd|. Ties: first of G90, G45, G0, G135 wins
-- [ ] Mux valid, strength and dir on `kernel`. `p_output` still reads `w_sobel_2d_*`
+- [ ] Mux valid, strength and dir on `kernel` in `p_sobel_mux`
 - [ ] `kernel_tb`: pick kernel by generic. `kernel_checker(1)` already exists
 
 ### 5. Finish

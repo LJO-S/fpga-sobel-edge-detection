@@ -75,8 +75,12 @@ architecture rtl of sobel_core is
     signal w_sobel_2d_magnitude_out : std_logic_vector(11 downto 0);
     signal w_sobel_2d_dir_out       : std_logic_vector(2 downto 0);
     signal w_sobel_2d_valid_out     : std_logic;
+    signal w_sobel_magnitude_out    : std_logic_vector(11 downto 0);
+    signal w_sobel_dir_out          : std_logic_vector(2 downto 0);
     signal w_sobel_valid_out        : std_logic;
     -- output
+    signal w_postproc_pixel_out    : std_logic_vector(7 downto 0);
+    signal w_postproc_valid_out    : std_logic;
     signal w_sobel_clean_valid_out : std_logic;
     signal w_border                : std_logic;
     signal r_drop_count            : unsigned(w_flush_len'range)              := (others => '0');
@@ -216,24 +220,42 @@ begin
     -- TODO add sobel_8d mux here
     p_sobel_mux : process (all)
     begin
-        w_sobel_valid_out <= w_sobel_2d_valid_out;
+        w_sobel_magnitude_out <= w_sobel_2d_magnitude_out;
+        w_sobel_dir_out       <= w_sobel_2d_dir_out;
+        w_sobel_valid_out     <= w_sobel_2d_valid_out;
     end process p_sobel_mux;
     -- =============================================================================
+    post_processing_inst : entity work.post_processing
+        port map
+        (
+            clk          => clk,
+            reset        => reset,
+            i_threshold  => r_current_cfg.threshold,
+            i_gain_shift => r_current_cfg.gain_shift,
+            i_out_fmt    => r_current_cfg.out_fmt,
+            i_magnitude  => w_sobel_magnitude_out,
+            i_dir        => w_sobel_dir_out,
+            i_valid      => w_sobel_valid_out,
+            o_pixel      => w_postproc_pixel_out,
+            o_valid      => w_postproc_valid_out
+        );
+    -- =============================================================================
     -- Dropping the first 2W + 2 results
-    w_sobel_clean_valid_out <= w_sobel_valid_out when r_drop_count >= w_flush_len else '0';
+    w_sobel_clean_valid_out <= w_postproc_valid_out when r_drop_count >= w_flush_len else '0';
     -- Border detect
     w_border <= '1' when (
         r_x < C_BORDER) or
         (r_x >= unsigned(r_current_cfg.img_width) - C_BORDER) or
         (r_y < C_BORDER) or
         (r_y >= unsigned(r_current_cfg.img_height) - C_BORDER) else '0';
+    -- =============================================================================
     p_output : process (clk)
     begin
         if rising_edge(clk) then
             ---------------------
-            -- Drop first garbage pixels
+            -- Drop initial garbage pixels
             ---------------------
-            if (w_sobel_2d_valid_out = '1') and (r_drop_count < w_flush_len) then
+            if (w_postproc_valid_out = '1') and (r_drop_count < w_flush_len) then
                 r_drop_count <= r_drop_count + 1;
             end if;
 
@@ -266,15 +288,13 @@ begin
             end if;
 
             ---------------------
-            -- FIFO WR & clipping
+            -- FIFO WR
             ---------------------
             r_fifo_wr_en <= w_sobel_clean_valid_out;
             if (w_border = '1') then
                 r_fifo_wr_data(7 downto 0) <= (others => '0');
-            elsif (unsigned(w_sobel_2d_magnitude_out) > 255) then
-                r_fifo_wr_data(7 downto 0) <= (others => '1');
             else
-                r_fifo_wr_data(7 downto 0) <= w_sobel_2d_magnitude_out(7 downto 0);
+                r_fifo_wr_data(7 downto 0) <= w_postproc_pixel_out;
             end if;
             -- Set tlast
             if (r_pending = 1) then

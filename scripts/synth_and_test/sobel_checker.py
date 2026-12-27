@@ -85,6 +85,7 @@ class frame:
     abort: int = 0
     hi: int = 42
     img: np.ndarray = None
+    cfg: Config = CFG
 
     def __post_init__(self):
         self.beats = self.beats or self.w * self.h
@@ -92,7 +93,7 @@ class frame:
 
 def image_frame(a_path):
     img = sobel.rgb2gray(sobel.load_image(a_path))
-    return frame(img.shape[1], img.shape[0], img=img)
+    return frame(img.shape[1], img.shape[0], img=img, cfg=Config())
 
 
 FRAMES = [
@@ -110,6 +111,18 @@ FRAMES = [
     frame(16, 12),
     frame(16, 12, abort=2),
     frame(16, 12),
+    frame(
+        64,
+        48,
+        hi=255,
+        gap=30,
+        stall=30,
+        cfg=Config(THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=0),
+    ),
+    frame(64, 48, hi=255, cfg=Config(THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=1)),
+    frame(16, 12, hi=255, cfg=Config(THRESHOLD=4096, GAIN_SHIFT=0, OUT_FMT=1)),
+    frame(64, 48, hi=1, cfg=Config(THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=0)),
+    frame(64, 48, hi=255, cfg=Config(THRESHOLD=0, GAIN_SHIFT=8, OUT_FMT=0)),
 ]
 FRAMES_960 = [frame(960, 540)]
 FRAMES_LENA = [image_frame(LENA)]
@@ -142,7 +155,9 @@ class core_checker:
             for i, f in zip(self.images(), self.frames)
         ]
         rows = [
-            f"{f.w} {f.h} {f.beats} {f.gap} {f.stall} {f.hold} {f.abort}"
+            f"{f.w} {f.h} {f.beats} {f.gap} {f.stall} {f.hold} {f.abort} "
+            f"{int(f.cfg.BLUR)} {f.cfg.KERNEL} {f.cfg.THRESHOLD} "
+            f"{f.cfg.GAIN_SHIFT} {f.cfg.OUT_FMT}"
             for f in self.frames
         ]
         (out / "frames.txt").write_text("\n".join(rows) + "\n")
@@ -167,7 +182,7 @@ class core_checker:
                 f"tlast count {a_tlast.sum()}, last {a_tlast[-1]}) expected=(1, 1)"
             )
         if full and min(f.w, f.h) >= 8:
-            exp = sobel.process(a_img, CFG).reshape(-1)
+            exp = sobel.process(a_img, f.cfg).reshape(-1)
             bad = np.flatnonzero(a_px != exp)
             if len(bad):
                 i = int(bad[0])
@@ -179,7 +194,7 @@ class core_checker:
         if a_end[1] != err:
             msgs.append(f"err count actual={a_end[1]} vs expected={err}")
         if not (f.gap or f.stall or f.hold):
-            cycles = f.beats + 2 * f.w + 2 + 9
+            cycles = f.beats + 2 * f.w + 2 + 11
             if a_end[2] != cycles:
                 msgs.append(f"cycles actual={a_end[2]} vs expected={cycles}")
         return msgs
@@ -218,5 +233,8 @@ class core_checker:
     def save(self, a_out, a_in, a_px):
         from PIL import Image
 
-        both = np.hstack([a_in, a_px]).astype(np.uint8)
-        Image.fromarray(both).save(a_out / "sobel_core.png")
+        from scripts.model.preview import colorize
+
+        color = (colorize(a_px) * 255).astype(np.uint8)
+        grey = np.repeat(a_in[..., None], 3, axis=2)
+        Image.fromarray(np.hstack([grey, color])).save(a_out / "sobel_core.png")

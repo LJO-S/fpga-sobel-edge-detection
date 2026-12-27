@@ -97,6 +97,8 @@ begin
             variable v_line    : line;
             variable v_pixel   : integer;
             variable v_w, v_h, v_beats, v_gap, v_stall, v_hold, v_abort : integer;
+            variable v_blur, v_kernel, v_out_fmt : std_logic;
+            variable v_thr, v_gain : integer;
         begin
             while not endfile(v_frames_file) loop
                 readline(v_frames_file, v_line);
@@ -107,6 +109,11 @@ begin
                 read(v_line, v_stall);
                 read(v_line, v_hold);
                 read(v_line, v_abort);
+                read(v_line, v_blur);
+                read(v_line, v_kernel);
+                read(v_line, v_thr);
+                read(v_line, v_gain);
+                read(v_line, v_out_fmt);
                 for i in 0 to v_beats - 1 loop
                     loop
                         uniform(v_s1, v_s2, v_r);
@@ -125,11 +132,11 @@ begin
                     end if;
                     if i = 0 then
                         i_pending_cfg <= (
-                            blur       => '0',
-                            kernel     => '0',
-                            threshold  => (others => '0'),
-                            gain_shift => (others => '0'),
-                            out_fmt    => '1',
+                            blur       => v_blur,
+                            kernel     => v_kernel,
+                            threshold  => std_logic_vector(to_unsigned(v_thr, 16)),
+                            gain_shift => std_logic_vector(to_unsigned(v_gain, 4)),
+                            out_fmt    => v_out_fmt,
                             img_height => std_logic_vector(to_unsigned(v_h, 12)),
                             img_width  => std_logic_vector(to_unsigned(v_w, 12))
                             );

@@ -3,13 +3,13 @@
 ## Context
 
 **Mainly a learning project** that should also end up as polished live demo like earlier
-audio spectrum analyzer (Hackster write-up + YouTube video). In PySide6 app on PC pick screen region
-(e.g. YouTube video) or load image. Zybo Z7-10 runs Sobel edge detection in PL. GUI shows original and
+audio spectrum analyzer (Hackster write-up + YouTube video). PySide6 app on PC picks screen region
+(e.g. YouTube video) or loads image. Zybo Z7-10 runs Sobel edge detection in PL. GUI shows original and
 edge view side by side with live filter controls.
 
-**Roles:** user implements nearly everything: RTL, PS/Linux, GUI, model. Claude gives expert
-guidance: explains concepts, reviews designs and code, helps debug, sanity-checks results. Plan after
-this design is a **milestone roadmap with checkpoints, reading and pitfalls**, not code.
+**Roles:** user implements nearly everything: RTL, PS/Linux, GUI, model. Claude guides:
+explains concepts, reviews designs and code, helps debug, sanity-checks results. Plan after
+this design = **milestone roadmap with checkpoints, reading and pitfalls**, not code.
 
 Reference paper: `docs/references/Sobel-on-FPGA-1.pdf` (Ravichandran et al., Sensors 2025, "improved" 8-direction Sobel).
 
@@ -22,8 +22,8 @@ Reference paper: `docs/references/Sobel-on-FPGA-1.pdf` (Ravichandran et al., Sen
 - **Both Sobel variants in PL**, switchable live: standard 3×3 (Gx/Gy) and paper's
   8-direction variant (5×5 kernels at 0/45/90/135°, mirrored for other four).
 - Live parameters: blur on/off, kernel variant, threshold, strength gain, output format.
-- Target: **960×540 at 30 fps** (16:9. two panels side by side fill 1080p width). Resolution is runtime
-  setting. 640×480 is fallback.
+- Target: **960×540 at 30 fps** (16:9. two panels side by side fill 1080p width). Resolution = runtime
+  setting. 640×480 fallback.
 - GUI stats: achieved fps, round-trip latency, lost rows/frames, FPGA core cycles per frame
   (-> µs and theoretical max fps), active config, link throughput.
 - Learning targets: AXI-Stream pipeline design, AXI DMA, AXI-Lite registers, **embedded Linux on
@@ -36,10 +36,10 @@ than 1280 px; reliable (TCP) frame delivery; custom kernel driver (stretch goal 
 
 ## Anti-goals (would count as failure even if it "works")
 
-- Demo stutters or freezes on lost packet. Must degrade to missing row, never stall.
+- Demo stutters or freezes on lost packet. Degrade to missing row, never stall.
 - GUI hangs when board unplugged or not responding.
 - Parameter change silently doesn't take effect or tears frame halfway.
-- Project stalls in build-system trouble. PetaLinux bring-up gets own early milestone so it fails fast.
+- Project stalls in build-system trouble. PetaLinux bring-up = own early milestone so it fails fast.
 
 ## Constraints
 
@@ -62,19 +62,18 @@ than 1280 px; reliable (TCP) frame delivery; custom kernel driver (stretch goal 
 ## Approaches considered
 
 1. **Ethernet round trip (chosen).** PC → UDP → PS → DDR → AXI DMA → Sobel AXI-Stream core → AXI DMA →
-   DDR → PS → UDP → PC. Everything in one PC window, image upload trivial, GUI recordable for demo
+   DDR → PS → UDP → PC. Everything in one PC window. Image upload trivial. GUI recordable for demo
    video. Cons: Ethernet caps at ~960×540@30. 2-3 frames latency.
    - **PS runs Linux (chosen by user for learning):** PetaLinux 2023.2, userspace C app with
-     ordinary sockets, AXI DMA + registers through UIO, frame buffers through `u-dma-buf`. Versus
+     ordinary sockets, AXI DMA + registers through UIO, frame buffers through `u-dma-buf`. Vs
      bare-metal lwIP: new ground (bare-metal PS already done in spectrum analyzer), industry
      relevance, ssh/scp dev loop, `iperf3` throughput checks free. Board app socket code
      can be developed and tested on PC first. Cost: PetaLinux build and device-tree learning curve
-     plus harder-to-debug boundary between kernel, userspace and PL.
-   - Bare-metal lwIP: earlier pick for demo goal. Set aside for Linux's
-     learning value.
+     plus harder-to-debug kernel/userspace/PL boundary.
+   - Bare-metal lwIP: earlier pick for demo goal. Set aside for Linux learning value.
 2. HDMI in → HDMI out (Zybo HDMI sink + source, PL processes pixel stream live, 720p60, no DDR/DMA).
-   Rejected: needs second monitor, PC GUI shrinks to control panel, recording needs capture card,
-   image upload awkward.
+   Rejected: needs second monitor. PC GUI shrinks to control panel. Recording needs capture card.
+   Image upload awkward.
 
 ## Design
 
@@ -87,7 +86,7 @@ capture/scale ─ rgb2gray ─ UDP ─▶ recvmmsg → rows into u-dma-buf RX bu
                                                                           AXI DMA S2MM ◀─┘
                                   UIO IRQ / poll → sync for CPU ◀───────
 show side-by-side ◀──────── UDP ─ sendmmsg result rows + STATUS packet
-config packet ───────────── UDP ─▶ UIO mmap register writes ────────────▶ pending regs → core latches at frame start
+config (in row header) ──── UDP ─▶ UIO mmap register writes ────────────▶ pending regs → core latches at frame start
 ```
 
 ### Decisions (user)
@@ -97,16 +96,16 @@ config packet ───────────── UDP ─▶ UIO mmap regist
   not free-running.
 - User builds it. Claude guides.
 - **8-dir strength = max |Gd|** (2026-12-17). Paper uses max (`G = max(f13..f16)`). Measured on smooth
-  circle: brightness spread max ×1.22 vs sum ×1.12; edge/noise max ~8 % better; free in HW (argmax
+  circle: brightness spread max ×1.22 vs sum ×1.12. Edge/noise max ~8 % better. Free in HW (argmax
   compares anyway). ≤ 3060.
 - **Config latching** (2026-12-17): register file holds *pending* config. Core copies all of it
-  (incl. WIDTH/HEIGHT) into *active* config on first input beat of each frame.
+  (incl. WIDTH/HEIGHT) to *active* config on first input beat of each frame.
   - **Every frame, regardless of valid** (2026-12-19, user leaning yes): core pulses
     `i_pending_cfg_ready` at each frame start and always copies pending. Soft reset needs no
-    reload logic; defaults live only in regs. valid/ready only drives STATUS.cfg_pending.
+    reload logic. Defaults live only in regs. valid/ready only drives STATUS.cfg_pending.
 - **Config commit** (2026-12-17): AXI writes go to *staging*. Write 1 to self-clearing COMMIT register
   (own offset, reads 0) → staging copied to pending. `staging --COMMIT--> pending --frame start--> active`.
-  - Commit in same cycle as frame start: that frame keeps old config, new one from next frame.
+  - Commit in same cycle as frame start: that frame keeps old config. New one from next frame.
   - Several commits before a frame start: last wins.
   - Reads return staging. STATUS.cfg_pending set on commit, cleared when core latches.
   - soft_reset clears core only, keeps config. `aresetn` resets everything to defaults.
@@ -114,34 +113,33 @@ config packet ───────────── UDP ─▶ UIO mmap regist
   core (`i_reset`; Claude proposal: driven by soft-reset bit in CTRL).
 - **PL clock** (2026-12-19): 125 MHz (IO PLL/8, exact).
 - **Backpressure** (2026-12-20): line_buffer has no stall/CE (2 beats in flight). FIFO absorbs
-  in-flight beats, probably in sobel_core.
+  in-flight beats, probably in sobel_core. No skid buffer. Accept beat (input or flush) only if
+  FIFO fill + in-flight < depth.
 - **Line buffer depth** (2026-12-20): `G_DATA_DEPTH` 2048 default. `i_line_width` port is
   `ceil(log2(DEPTH+1))` bits so W = DEPTH fits.
 - **Preview defaults** (2026-12-17): THRESHOLD 64, GAIN_SHIFT 4 (`scripts/model/preview.py`). 8-dir is
   ~2.5× brighter than std at same shift.
-
-### Open decisions (user)
-- **UDP bursts:** unpaced 540-row frame = ~4.5 ms burst (~120k pkt/s). Default rmem ~160–210 KB ≈
-  70–100 datagrams. Raise rmem_max/SO_RCVBUF (≥ 2–4 MB) on both ends and/or pace rows over frame period.
-- **CONFIG reliability:** lost CONFIG = change silently ignored (anti-goal). Options: config or config
-  seq number in every frame header, resend, STATUS echoes applied config.
-- **Frame-completion timeout:** "complete when newer frame_id arrives" never returns last/still frame
-  if a row is lost, and every lost row adds a frame of latency. Add timeout.
-- **Server threading:** blocking `process_frame` in one loop stalls rx during DMA + syncs + send.
-  rx thread + worker, or split dma_start()/dma_done(). Triple buffering + drop-if-busy may be premature.
+- **Review** (2026-12-24):
+  - Blur stage always runs. Bypass = mux center pixel. Constant latency. Flush always 3W+3.
+  - WIDTH > 2048: garbage pixels, no hang. SW rejects.
+  - Board server: one thread. `poll()` on UDP + UIO. `dma_start()`/`dma_done()`. Poll timeout = frame timeout.
+  - PC paces rows (~30 per ms). Raise `rmem_max` on both ends.
+  - PetaLinux (Task 5) right after Task 2.
+  - Config in every row header, no CONFIG packet. GUI live, no apply button.
+  - PS writes + commits only if config differs from last written. First frame after app start always writes.
 
 ### Proposals from Claude (yours to accept, change or reject; not decided until you say so)
 - **Network:** direct cable PC↔Zybo on own subnet (PC `enp9s0` static 10.10.0.1/24, board
   10.10.0.10). PC keeps internet over WiFi. Fallback: board on home router with free static
   192.168.1.x address. UDP one port each way.
 - **Protocol:** one image row per UDP packet (widths ≤ 1280 fit one 1500-byte MTU packet). Small
-  little-endian header: type, frame_id, row, width, height. Packet types: `CONFIG` (PC→board),
+  little-endian header: type, frame_id, row, width, height, config. Packet types:
   `ROW` (PC→board), `RESULT_ROW` (board→PC), `STATUS` (board→PC once per frame: cycles, lost
   rows, frame count). Exact byte layout left to builder.
 - **Frame handling on PS:** three frame buffers in `u-dma-buf` region (receiving / in DMA / sending).
   Frame processed when all rows arrived *or* when row of newer frame_id arrives.
-  Missing rows stay at last value and count as lost. If PL still busy board drops frame rather than
-  queueing more. PC paces frames with timer at target fps.
+  Missing rows stay at last value and count as lost. PL still busy -> board drops frame
+  not queue. PC paces frames with timer at target fps.
 - **Linux side:** PetaLinux 2023.2 project from Vivado XSA. Device tree: AXI DMA and register
   file as `generic-uio` nodes (with S2MM interrupt), `u-dma-buf` node ~16 MB (6 frame buffers
   at 1280×720 + headroom). Board app is C: `mmap` UIO regions, program AXI DMA **simple mode**
@@ -159,7 +157,7 @@ config packet ───────────── UDP ─▶ UIO mmap regist
   DMA length register must be wide enough for 1280×720 (≥ 20 bits; set 23).
 - **Register file (AXI-Lite, hand-written VHDL):** CTRL (blur_en, kernel_sel, out_fmt, soft_reset), WIDTH,
   HEIGHT, THRESHOLD, GAIN_SHIFT, COMMIT, STATUS (busy, err_len sticky W1C, cfg_pending), CYCLES (last frame), FRAME_COUNT,
-  VERSION. Holds staging + pending config (COMMIT, user decision); **core latches pending at frame start** so
+  VERSION. Holds staging + pending config (COMMIT, user decision). **Core latches pending at frame start** so
   change never tears frame and multi-register updates are atomic.
 - **sobel_core pipeline** (AXI-Stream in → out, same pixel count in and out):
   1. Latch all config on first input beat; x/y counters from latched WIDTH/HEIGHT.
@@ -175,7 +173,7 @@ config packet ───────────── UDP ─▶ UIO mmap regist
   8. End-of-frame flush: after input `tlast` core pushes padding internally so last lines
      come out; output `tlast` on last pixel. Full `tready` backpressure support.
   9. Cycle counter (first input beat → last output beat) → CYCLES register.
-  10. `i_reset` clears all state (counters, window valid, skid buffer) for DMA-error recovery; `o_busy` → STATUS.
+  10. `i_reset` clears all state (counters, window valid, FIFO) for DMA-error recovery; `o_busy` → STATUS.
 - **PC app (`host/`, PySide6):** source = `mss` screen region (drag-select overlay) or image file
   (Pillow). Scale to working resolution (letterbox), rgb2gray, send. Rx thread reassembles result
   frames. Rendering uses 256-entry byte→RGB lookup table (HSV: hue=direction, value=strength) via
@@ -191,14 +189,14 @@ config packet ───────────── UDP ─▶ UIO mmap regist
   README already points at `docs/architecture.svg`, `docs/background.md`).
 
 ### Left to the builder
-Exact packet byte layout and register offsets; VHDL entity split; GUI layout details; test image
-set; HSV palette; whether blur bypass keeps constant latency; UIO interrupt vs polling.
+Exact packet byte layout and register offsets. VHDL entity split. GUI layout details. Test image
+set. HSV palette.
 
 ## Milestones (each ends in something you can see or measure)
 
-Order agreed 2026-12-14: model, then HDL, then platform, then network and GUI. Core only depends on
+Order agreed 2026-12-14: model, HDL, platform, network and GUI. Core only depends on
 model and its interface is fixed so platform can come after. Go straight to platform
-once core passes in simulation. PetaLinux is biggest schedule risk.
+once core passes in simulation. PetaLinux = biggest schedule risk.
 
 1. **Bit-exact Python model:** blur, both kernels, direction sectors, threshold/scale/pack, borders,
    one `process(img, cfg)`. Model, 16 tests, preview done 2026-12-17; max chosen.
@@ -224,4 +222,4 @@ once core passes in simulation. PetaLinux is biggest schedule risk.
 
 ## Where things live
 
-This design and roadmap (`.claude/roadmap.md`) live in `.claude/`, which is gitignored. `CLAUDE.md` sits at repo root (user plans to track it).
+Design and roadmap (`.claude/roadmap.md`) live in `.claude/` (gitignored). `CLAUDE.md` at repo root (user plans to track it).

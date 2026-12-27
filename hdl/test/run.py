@@ -32,7 +32,13 @@ import sys
 # Imports
 sys.path.insert(0, str((Path(__file__).parent / ".." / "..").resolve()))
 from scripts.model.gen_pkgs import PKG_DIR, write_config_vhdl, write_regs_vhdl
-from scripts.synth_and_test.sobel_checker import kernel_checker
+from scripts.synth_and_test.sobel_checker import (
+    kernel_checker,
+    core_checker,
+    FRAMES,
+    FRAMES_960,
+    FRAMES_LENA,
+)
 
 
 # ============================================================
@@ -167,6 +173,19 @@ for _depth in (2, 4):
 _checker = kernel_checker(0)
 lib.test_bench("kernel_tb").add_config(
     name="sobel_2d", pre_config=_checker.pre_config, post_check=_checker.post_check
+)
+
+# -----------------
+# Core
+# -----------------
+for _name, _frames in (("frames", FRAMES), ("960x540", FRAMES_960)):
+    _core = core_checker(_frames)
+    lib.test_bench("sobel_core_tb").test("auto").add_config(
+        name=_name, pre_config=_core.pre_config, post_check=_core.post_check
+    )
+_core = core_checker(FRAMES_LENA)
+lib.test_bench("sobel_core_tb").test("image").add_config(
+    name="lena", pre_config=_core.pre_config, post_check=_core.post_check
 )
 
 # ============================================================

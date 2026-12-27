@@ -1,10 +1,14 @@
 import numpy as np
+from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.model import sobel
+from scripts.model.config import Config
 
 N_RANDOM = 1000
 N_BINARY = 1000
+CFG = Config(THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1)
+LENA = Path(__file__).parents[1] / "model" / "imgs" / "lena.png"
 
 
 class kernel_checker:
@@ -64,3 +68,155 @@ class kernel_checker:
             print(f"got ({got[i, 0]}, {got[i, 1]}), expected ({mag[i]}, {d[i]})")
             return False
         return True
+
+
+@dataclass
+class frame:
+    """
+    Frame sent to core
+    """
+
+    w: int
+    h: int
+    beats: int = None
+    gap: int = 0
+    stall: int = 0
+    hold: int = 0
+    abort: int = 0
+    hi: int = 42
+    img: np.ndarray = None
+
+    def __post_init__(self):
+        self.beats = self.beats or self.w * self.h
+
+
+def image_frame(a_path):
+    img = sobel.rgb2gray(sobel.load_image(a_path))
+    return frame(img.shape[1], img.shape[0], img=img)
+
+
+FRAMES = [
+    frame(64, 48),
+    frame(64, 48, hi=255, gap=30, stall=30),
+    frame(64, 48, hold=500),
+    *[frame(40, 9, gap=20, stall=20)] * 4,
+    frame(8, 8),
+    frame(2, 2),
+    frame(16, 12, beats=16 * 11),
+    frame(16, 12),
+    frame(16, 12, beats=16 * 13),
+    frame(16, 12),
+    frame(64, 48, beats=777, abort=1),
+    frame(16, 12),
+    frame(16, 12, abort=2),
+    frame(16, 12),
+]
+FRAMES_960 = [frame(960, 540)]
+FRAMES_LENA = [image_frame(LENA)]
+
+
+class core_checker:
+    """
+    Checker for sobel_core
+    """
+
+    def __init__(self, a_frames):
+        self.frames = a_frames
+
+    def images(self):
+        rng = np.random.default_rng(42)
+        return [
+            (
+                f.img
+                if f.img is not None
+                else rng.integers(0, f.hi + 1, (f.h, f.w)).astype(np.uint8)
+            )
+            for f in self.frames
+        ]
+
+    def pre_config(self, output_path):
+        out = Path(output_path)
+        out.mkdir(parents=True, exist_ok=True)
+        pix = [
+            np.resize(i.reshape(-1), f.beats)
+            for i, f in zip(self.images(), self.frames)
+        ]
+        rows = [
+            f"{f.w} {f.h} {f.beats} {f.gap} {f.stall} {f.hold} {f.abort}"
+            for f in self.frames
+        ]
+        (out / "frames.txt").write_text("\n".join(rows) + "\n")
+        pixels = np.concatenate(pix).tolist()
+        (out / "input_data.txt").write_text("\n".join(map(str, pixels)) + "\n")
+        return True
+
+    def check_frame(self, a_frame, a_img, a_px, a_tlast, a_end):
+        f = a_frame
+        want = 2 if f.abort else 1
+        if a_end[0] != want:
+            return [f"end kind: actual={a_end[0]} vs expected={want}"]
+        if f.abort:
+            return []
+        msgs = []
+        full = f.beats == f.w * f.h
+        err = int(not full)
+        if len(a_px) != f.beats:
+            return [f"pixel count: actual={len(a_px)} vs expected={f.beats}"]
+        if a_tlast.sum() != 1 or a_tlast[-1] != 1:
+            msgs.append(
+                f"tlast count {a_tlast.sum()}, last {a_tlast[-1]}) expected=(1, 1)"
+            )
+        if full and min(f.w, f.h) >= 8:
+            exp = sobel.process(a_img, CFG).reshape(-1)
+            bad = np.flatnonzero(a_px != exp)
+            if len(bad):
+                i = int(bad[0])
+                y, x = divmod(i, f.w)
+                msgs.append(
+                    f"{len(bad)} pixels wrong, first x={x} y={y} "
+                    f"actual={a_px[i]} vs expected={exp[i]}"
+                )
+        if a_end[1] != err:
+            msgs.append(f"err count actual={a_end[1]} vs expected={err}")
+        if not (f.gap or f.stall or f.hold):
+            cycles = f.beats + 2 * f.w + 2 + 9
+            if a_end[2] != cycles:
+                msgs.append(f"cycles actual={a_end[2]} vs expected={cycles}")
+        return msgs
+
+    def post_check(self, output_path):
+        out = Path(output_path)
+        text = (out / "output_data.txt").read_text()
+        ev = np.array(text.split(), dtype=np.int64)
+        if len(ev) % 3 or (text and not text.endswith("\n")):
+            print("Output file cut off")
+            return False
+        ev = ev.reshape(-1, 3)
+        ends = np.flatnonzero(ev[:, 0] != 0)
+        if len(ends) != len(self.frames):
+            print(
+                f"Frame count mismatch: actual={len(ends)} "
+                f"vs expected={len(self.frames)}"
+            )
+            return False
+        ok = True
+        if ends[-1] != len(ev) - 1:
+            print(f"{len(ev) - 1 - ends[-1]} lines after last frame end")
+            ok = False
+        start = 0
+        for n, (f, img, end) in enumerate(zip(self.frames, self.images(), ends), 1):
+            seg = ev[start:end]
+            start = end + 1
+            msgs = self.check_frame(f, img, seg[:, 1], seg[:, 2], ev[end])
+            if f.img is not None and len(seg) == f.w * f.h:
+                self.save(out, img, seg[:, 1].reshape(f.h, f.w))
+            for m in msgs:
+                print(f"Frame {n} {f.w}x{f.h}: {m}")
+            ok = ok and not msgs
+        return ok
+
+    def save(self, a_out, a_in, a_px):
+        from PIL import Image
+
+        both = np.hstack([a_in, a_px]).astype(np.uint8)
+        Image.fromarray(both).save(a_out / "sobel_core.png")

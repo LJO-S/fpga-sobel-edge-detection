@@ -4,76 +4,19 @@ Done: Task 1 (model), Task 2 (`sobel_core` bit-exact in sim, WNS 1.2 ns at 125 M
 
 `[PC]` = only on PC. Rest works on laptop too
 
-## Task 5: PetaLinux on Zybo
-Goal: board boots Linux from SD. ssh works. Network speed measured.
-No Sobel yet. PL stays empty.
-
-Chain: Vivado PS design -> XSA -> PetaLinux -> SD image -> boot
-
-### 1. Prepare
-- [x] Pick machine: build on PC (16 GB RAM)
-- [ ] Hardware: SD card 8 GB or more, card reader, micro-USB cable, Ethernet cable, USB-Ethernet dongle (gigabit, USB 3 port)
-- [ ] [PC] 100 GB free on local disk
-- [ ] [PC] Download PetaLinux 2023.2 installer (AMD account needed)
-- [ ] [PC] Install host packages from 2023.2 release notes (AR 000035006)
-- [ ] [PC] `/bin/sh` -> bash: `sudo dpkg-reconfigure dash` and answer No
-- [ ] [PC] Install without sudo: `./petalinux-v2023.2-*-installer.run --dir ~/petalinux/2023.2 --platform "arm"`
-- [ ] `sudo apt install iperf3 picocom`
-
-Check: `source ~/petalinux/2023.2/settings.sh` gives no errors
-
-### 2. Vivado: PS only
-- [x] Get Zybo Z7-10 board files
-- [x] New project + block design with only ZYNQ7 PS. Run block automation with board preset
-- [x] Confirm on: ENET0 + MDIO, UART1, SD0
-- [x] FCLK0 = 125 MHz. Actual must show 125.000
-- [x] Turn off M_AXI_GP0
-- [x] HDL wrapper -> bitstream -> export hardware (include bitstream) = XSA
-- [x] Export block design to `scripts/tcl/` so project can be rebuilt
-- [ ] [PC] Bring `local/zybo_ps/system.xsa` (or rebuild it from script)
-
-Check: `.xsa` exists and validation gives no errors
-
-### 3. PetaLinux project [PC]
-Own terminal. Never mix with Vivado settings (`v23`).
-- [ ] `petalinux-create --type project --template zynq --name linux` in repo root
-- [ ] `cd linux && petalinux-config --get-hw-description <xsa dir>`
-  - Ethernet: DHCP off, IP 10.10.0.10, mask 255.255.255.0
-  - Image packaging: root filesystem = EXT4
-- [ ] `petalinux-config -c rootfs`: add `iperf3`
-- [ ] `petalinux-build` (first run is slow and downloads a lot)
-
-Check: `images/linux/` has `zynq_fsbl.elf`, `system.bit`, `u-boot.elf`, `image.ub`, `boot.scr`, `rootfs.tar.gz`
-
-### 4. SD card and first boot
-- [ ] [PC] `petalinux-package --boot --format BIN --fsbl images/linux/zynq_fsbl.elf --fpga images/linux/system.bit --u-boot --force`
-- [ ] [PC] `petalinux-package --wic --bootfiles "BOOT.BIN boot.scr image.ub"` (syntax: see `--help`)
-- [ ] [PC] Find card: `lsblk` before and after inserting it. Wrong `/dev/sdX` wipes that disk
-- [ ] [PC] `sudo dd if=images/linux/petalinux-sdimage.wic of=/dev/sdX bs=4M conv=fsync status=progress`
-- [ ] Boot jumper JP5 -> SD
-- [ ] Console: `picocom -b 115200 /dev/ttyUSB1`
-- [ ] Login `petalinux`. First login asks for new password
-
-Check: login prompt, and `ip a` shows `eth0` with 10.10.0.10
-
-### 5. Network
-- [ ] Find dongle name: `ip -br link` (often `enx...`)
-- [ ] `nmcli con add type ethernet ifname <dongle> con-name zybo ipv4.method manual ipv4.addresses 10.10.0.1/24 ipv4.never-default yes`
-- [ ] Cable from dongle to Zybo. Normal internet stays untouched
-
-Check: `ping 10.10.0.10` and `ssh petalinux@10.10.0.10`
-
-### 6. Measure
-- [ ] Board: `iperf3 -s`
-- [ ] PC: `iperf3 -c 10.10.0.10 -u -b 150M -l 1000`. Repeat with `-R` then `--bidir`
-- [ ] Write numbers to `docs/network.md`
-
-Pass: 125 Mbit/s or more each way at same time, loss < 0.5 %
-
-### 7. Save
-- [ ] Commit: TCL, `docs/network.md`
-- [ ] [PC] Commit: `linux/project-spec`, `linux/config.project`, `linux/.petalinux/metadata`
-- [ ] [PC] Not `linux/build`, `linux/images`, `linux/components`. Check generated `.gitignore`
+### Rebuild (needed in Task 6)
+Own terminal, no Vivado settings (`v23`). Always through `~/work/...`, Yocto remembers path.
+```bash
+source /mnt/tools/PetaLinux/2023.2/tool/settings.sh
+cd ~/work/projects/fpga/fpga-sobel-edge-detection/linux
+petalinux-config --get-hw-description ../local     # only if XSA changed
+petalinux-build
+petalinux-package --boot --format BIN --fsbl images/linux/zynq_fsbl.elf --fpga images/linux/system.bit --u-boot --force
+petalinux-package --wic --bootfiles "BOOT.BIN boot.scr image.ub" --size 512M,2G
+```
+- Flash on laptop: gzip `petalinux-sdimage.wic`, copy, gunzip, `sudo dd if=petalinux-sdimage.wic of=/dev/sdX bs=4M conv=fsync status=progress`. Check `lsblk` first, wrong `/dev/sdX` wipes that disk
+- JP5 = SD. Console: `picocom -b 115200 /dev/ttyUSB1`. SSH: `ssh petalinux@10.10.0.10`
+- Extra package: add `CONFIG_<name>` to `project-spec/meta-user/conf/user-rootfsconfig`, then tick it in `petalinux-config -c rootfs`
 
 ### If stuck
 - Nothing on console -> JP5, wrong ttyUSB, card not flashed
@@ -84,23 +27,8 @@ Pass: 125 Mbit/s or more each way at same time, loss < 0.5 %
 
 ## Task 3: post-proc, blur, 8-dir (sim only)
 Goal: core honours whole `Config` and stays bit-exact.
-Part 1 and 2 now (no PC needed). Part 3-5 after PetaLinux.
 
-### 1. `post_processing.vhd`
-- [x] In: strength (12), dir (3), valid + threshold, gain_shift, out_fmt. Out: byte, valid
-- [x] `strength < threshold` -> 0. Compare all 16 threshold bits and do it before shift
-- [x] `v = strength >> gain_shift`
-- [x] `out_fmt=1`: `min(v, 255)`
-- [x] `out_fmt=0`: `min(v, 31) << 3 | dir`. Whole byte 0 if `v = 0`
-- [x] Wire into core. Replaces clipping in `p_output`. Border zeroing stays there
-
-### 2. Tests
-- [x] `frames.txt`: add blur, kernel, threshold, gain_shift, out_fmt per frame
-- [x] TB drives them instead of fixed values
-- [x] `core_checker` uses config per frame instead of `CFG`
-- [x] Cycle formula: `2W + 2 + 11`
-- [x] Frames: threshold 100 + gain 3 (both out_fmt), threshold 4096, max pixel 1, gain 8
-- [x] Lena with default config, coloured by direction
+Done: part 1 `post_processing.vhd`, part 2 tests (config per frame from `frames.txt`, cycle formula `2W + 2 + 11`)
 
 ### 3. Blur
 - [ ] 2 line buffers (`line_buffer` with `G_BUFFER_DEPTH` 2) + 3x3 window
@@ -122,6 +50,7 @@ Part 1 and 2 now (no PC needed). Part 3-5 after PetaLinux.
 - [ ] Synth: WNS >= 0. If tight -> register `w_flush_len`
 
 ## Later
-- [ ] Task 6: DMA loopback from Linux (PetaLinux rebuild [PC])
+- [ ] Task 6: DMA loopback from Linux (PetaLinux rebuild [PC]). First `petalinux-build --sdk` for ARM compiler
 - [ ] Task 4: `sobel_ip_top`
 - [ ] Tasks 7-10: GUI, UDP server, real core on board, polish
+  - Task 8: 1440 pixels per packet (decided). Plan and pitfalls in roadmap

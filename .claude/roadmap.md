@@ -31,7 +31,7 @@ Python 3.10 in `.venv`, numpy, PySide6 (+ pyqtgraph, matplotlib from your `pypkg
 - Output byte: `out_fmt=0` → `[7:3]` strength (5 bit), `[2:0]` direction; `out_fmt=1` → 8-bit strength.
 - Config path: AXI writes → staging → (write 1 to self-clearing COMMIT) → pending → core latches → active on first input beat of every frame (always, regardless of valid; valid only drives STATUS.cfg_pending). All config incl. WIDTH/HEIGHT. Commit same cycle as frame start → applies from next frame. Last commit wins. Reads return staging.
 - DMA error recovery: PS resets DMA and core (`i_reset`). No abort port.
-- Network: PC `enp9s0` 10.10.0.1/24 (no default route), board 10.10.0.10, UDP, one row per packet.
+- Network: PC USB-Ethernet dongle 10.10.0.1/24 (no default route), board 10.10.0.10, UDP, 1440 pixels per packet. See packet budget in Task 8.
 
 ### Pinned algorithm values (model, RTL and GUI must agree)
 
@@ -54,7 +54,7 @@ Python 3.10 in `.venv`, numpy, PySide6 (+ pyqtgraph, matplotlib from your `pypkg
 
 Failure modes outside happy path that bite in live demo. Each has test in owning task:
 
-1. **Lost, reordered or late rows** (UDP): frame still comes out. Lost rows counted. Nothing stalls → Task 8.
+1. **Lost, reordered or late packets** (UDP): frame still comes out. Lost packets counted. Nothing stalls → Task 8.
 2. **Stale data from caches**: two different images back to back. Second result must match model not first → Task 6.
 3. **Odd frame sizes and length mismatch**: 8×8, width change between frames, `tlast` early or late vs WIDTH×HEIGHT → no hang. Output count = input count. Sticky `ERR_LEN` → Tasks 2, 4.
 4. **Board absent or unplugged**: GUI stays responsive and shows "no board". Recovers on reconnect → Task 8.
@@ -199,19 +199,20 @@ Failure modes outside happy path that bite in live demo. Each has test in owning
 
 **Files:**
 - Create: `scripts/tcl/create_project.tcl` (Zybo Z7-10 board preset, PS7 only: ENET0 + MDIO, UART1, SD0; FCLK0 at your PL clock. The preset enables M_AXI_GP0: disable it or connect FCLK_CLK0 to M_AXI_GP0_ACLK, else validation fails), `scripts/tcl/build.tcl` (synth/impl/bitstream, `write_hw_platform -include_bit`)
-- Create: `linux/` (version `project-spec/` plus `config.project` and `.petalinux/metadata`, else a clone is no usable project; start from PetaLinux's generated `.gitignore` (verify))
+- Create: `linux/` (version `project-spec/`, `.petalinux/metadata` and generated `.gitignore` + `.Xil/`, `*.log.old`. 2023.2 has no `config.project`)
 - Create: `docs/network.md` (PC setup + measured numbers)
 
 - [ ] **Step 1: Vivado.** Point `board.repoPaths` at `../vivado-boards/new/board_files` (see `../vivado-boards/utility/Vivado_init.tcl`), write `create_project.tcl` and `build.tcl`, then produce the XSA. Done when `vivado -mode batch -source scripts/tcl/build.tcl` exits 0 and writes `*.xsa`.
 - [ ] **Step 2: Install PetaLinux 2023.2** (not root. local disk). Check host requirements in UG1144 first. Installer lists missing packages.
 - [ ] **Step 3: Create and configure the project:** `petalinux-create -t project --template zynq -n linux`, `petalinux-config --get-hw-description=<xsa dir>`. In the menu: static IP 10.10.0.10/24, root filesystem on SD ext4 (so files you `scp` survive reboots). Add `iperf3` via `project-spec/meta-user/conf/user-rootfsconfig` + `petalinux-config -c rootfs`.
 - [ ] **Step 4: Build and boot:** run `petalinux-build`, then `petalinux-package --boot --fsbl --fpga --u-boot`. Partition the SD card (FAT32 boot + ext4 root), copy the files over, and watch the UART console (115200 8N1). Expected: a login prompt and an `eth0` link up. Also run `petalinux-build --sdk` and install `sdk.sh`: Task 6 needs the cross gcc.
-- [ ] **Step 5: PC side:** `nmcli con add type ethernet ifname enp9s0 con-name zybo ipv4.method manual ipv4.addresses 10.10.0.1/24 ipv4.never-default yes`. Move the cable from the router to the Zybo; internet stays on WiFi. Expected: `ping 10.10.0.10` and `ssh` work. PetaLinux ≥ 2022.1 default login is user `petalinux` with a forced password change; root needs debug-tweaks / ADD_EXTRA_USERS (verify for 2023.2). UIO and udmabuf need root.
-- [ ] **Step 6: Measure.** Board: `iperf3 -s`. PC: `iperf3 -c 10.10.0.10 -u -b 150M -l 1000`, then the same with `-R`, then with `--bidir`. Record throughput and loss in `docs/network.md`. **Pass:** ≥ 125 Mbit/s each way at the same time with < 0.5 % loss at 1000-byte datagrams. If it fails, try larger socket buffers (`net.core.rmem_max`), then fall back to 640×480 as the default. `-b` paces packets, so this doesn't show burst loss (see Task 8).
+- [ ] **Step 5: PC side:** `nmcli con add type ethernet ifname <dongle> con-name zybo ipv4.method manual ipv4.addresses 10.10.0.1/24 ipv4.never-default yes`. Cable from USB-Ethernet dongle to Zybo; `enp9s0` stays on router. Expected: `ping 10.10.0.10` and `ssh` work. PetaLinux ≥ 2022.1 default login is user `petalinux` with a forced password change; root needs debug-tweaks / ADD_EXTRA_USERS (verify for 2023.2). UIO and udmabuf need root.
+- [ ] **Step 6: Measure.** Board: `iperf3 -s`. PC: `iperf3 -c 10.10.0.10 -u -b 150M -l 1000`, then the same with `-R`, then with `--bidir`. Record throughput and loss in `docs/network.md`. **Pass:** ≥ 125 Mbit/s each way at the same time with < 0.5 % loss at 1000-byte datagrams. `-b` paces packets, so this doesn't show burst loss (see Task 8).
+  - **Result (2026-12-29): just missed.** 110 Mbit/s each way at 0 % loss, 117 at 6 %. One direction alone: 150 at 0 %. Board CPU is limit: ~14k packets/s each way whatever the size. Larger socket buffers don't help here (steady overload), but bursts in Task 8 need them. 640×480 barely helps with one row per packet (14.4k packets/s). Fix = fewer packets → Task 8. 1472 B packets at 30 fps rate: 0 loss both ways.
 - [ ] **Step 7: Commit** the TCL, `linux/project-spec`, and `docs/network.md`.
 
 **Read:** UG1144 (PetaLinux) chapters on project creation, configuration, packaging and SD boot; UG585 ch. 16 (GEM) for background; Zybo Z7 reference manual (Ethernet, boot mode jumper JP5).
-**Pitfalls:** boot-mode jumper still on JTAG. No `eth0` link usually means device tree needs explicit `ethernet-phy` node under `&gem0` with PHY's MDIO address (see Zybo Z7 reference manual or Digilent's PetaLinux BSP `system-user.dtsi`). PetaLinux build on NFS or too little disk. PC grabbing DHCP address on `enp9s0` instead of static one.
+**Pitfalls:** boot-mode jumper still on JTAG. No `eth0` link usually means device tree needs explicit `ethernet-phy` node under `&gem0` with PHY's MDIO address (see Zybo Z7 reference manual or Digilent's PetaLinux BSP `system-user.dtsi`). PetaLinux build on NFS or too little disk. PC grabbing DHCP address on dongle instead of static one. Entering `linux/` through `/mnt/tools/...` when it was built through `~/work/...` (Yocto: "TMPDIR has changed location").
 **Done when:** `docs/network.md` has real numbers and ssh works.
 
 ### Task 6: Block design with DMA loopback, driven from Linux
@@ -248,7 +249,7 @@ Failure modes outside happy path that bite in live demo. Each has test in owning
 
 **Interfaces:**
 - Consumes: `process`, `Config` (Task 1).
-- Produces: `Backend` interface used by Task 8: `submit(frame_id: int, gray: np.ndarray, cfg: Config) -> None` (never blocks), and Qt signals `result(frame_id: int, out: np.ndarray, stats: dict)` and `link(state: str)` ("ok" / "no board"). `stats` keys: `fps`, `latency_ms`, `lost_rows`, `lost_frames`, `mbps`, `cycles` (None in software), `err_flags`, `config` (active).
+- Produces: `Backend` interface used by Task 8: `submit(frame_id: int, gray: np.ndarray, cfg: Config) -> None` (never blocks), and Qt signals `result(frame_id: int, out: np.ndarray, stats: dict)` and `link(state: str)` ("ok" / "no board"). `stats` keys: `fps`, `latency_ms`, `lost_packets`, `lost_frames`, `mbps`, `cycles` (None in software), `err_flags`, `config` (active).
 - Produces: `render.lut(mode: str, out_fmt: int) -> np.ndarray[256, 3] uint8`, modes `"color" | "gray" | "binary"`; color = HSV(hue = dir·45°, sat = 1, value = s/31) (same idea as `colorize` in `scripts/model/preview.py`).
 - Produces: `capture.to_working(rgb: np.ndarray, size: tuple[int, int]) -> (rgb_scaled, gray)` (letterbox, black bars). `size` is (w, h), unlike numpy's (h, w).
 
@@ -277,24 +278,55 @@ Failure modes outside happy path that bite in live demo. Each has test in owning
 
 **Interfaces:**
 - Consumes: `Backend` (Task 7).
-- Produces: packet types `ROW` (header carries config), `RESULT_ROW`, `STATUS` (spec). `STATUS` carries at least `frame_id`, `lost_rows`, `cycles`, `err_flags`, `frames_dropped`.
+- Produces: packet types `PIXELS` (header carries config), `RESULT`, `STATUS` (spec. Names yours). `STATUS` carries at least `frame_id`, `lost_packets`, `cycles`, `err_flags`, `frames_dropped`.
 - Consumes: `dma_start`/`dma_done` from Task 6 (`dma.c`). The host build links `process_stub.c` (a `memcpy`) instead, so every test runs on localhost.
+
+**Packet budget** (measured in Task 5, `docs/network.md`). iperf3 on board: 13.7k packets/s each way without loss, ~14.6k with. Cost is mostly per packet, not per byte. At 960×540@30:
+
+| Layout | Packets/s each way | Result |
+|---|---|---|
+| One row per packet (960 B) | 16.2k | too many. ~25 fps clean |
+| 1440 pixels per packet (1.5 rows) | 10.8k | 0 loss both ways, 10 s |
+
+**Decided: 1440 pixels per packet** (2026-12-29).
+- Payload size = one constant on both ends. Header has packet index. Position = index × 1440. Setting constant to 960 gives one row per packet at width 960, so easy to go back.
+- 1440 + 32 B header = 1472 = largest UDP payload without splitting. Pad header to 32 B.
+- 960×540 = 360 packets. Other sizes: last packet is shorter.
+- Lost packet = 1.5 rows keep old pixels. Count lost packets, not rows.
+
+**Order: simplest first**
+1. Plain version. `recvmmsg` + `sendmsg`/`sendmmsg`. Send max 32 packets, then empty receive queue, repeat. Server on core 1 (`sched_setaffinity`). PC sends ~20 packets per ms.
+2. Measure server CPU time per frame on board (`getrusage`, user + system) with real DMA, both ways at 30 fps. Estimate: 23-30 ms of 33.3 ms.
+3. Over 25 ms or steady loss → send with `UDP_SEGMENT` (kernel splits one big send into many packets). Sending is expensive half: ~50 µs per packet, receiving ~26 µs. Fairly likely needed.
+4. Still over → `UDP_GRO` for receive, then 720×405.
+
+If payload 960 also stays under 25 ms without loss, one row per packet is enough and easier to debug.
+
+**Must handle**
+- App restart: frame_id starts at 0 again, so every packet looks old and board ignores them forever. Session id in header, or accept any id after idle timeout.
+- frame_id wrap: u32, compare with signed difference.
+- Check before copy: width, height, frame fits buffer, index < packet count, exact length (last packet = remainder). Drop packets whose size or config differs from first one in frame.
+- Duplicates: mark received packets in bitmap. Plain counter would finish frame too early.
+- Socket buffers: one frame can queue (~0.8 MB) while board sends. PC limit `net.core.rmem_max` is only 212 KB now. Read `SO_RCVBUF` back after setting.
+- u-dma-buf: open without `O_SYNC` (cached) + sync calls.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_protocol_golden` (Python) and `test_protocol.c` (C) both check that the golden packets in `docs/protocol.md` encode and decode to the same fields.
-  - `test_echo_complete_frame`: start the server on localhost and send a 960×540 frame → the same frame comes back, `lost_rows == 0`.
-  - `test_lost_rows_dont_stall`: send a frame with 5 % of the rows dropped and 10 rows swapped in order, then the next frame → both frames come back within 200 ms, the first with `lost_rows` == the drop count.
-  - `test_late_row_ignored`: after frame N+1 has started, send a row of frame N → it is ignored and counted, and frame N+1 still comes back intact.
-  - `test_paced_frame`: send a full 540-row frame at ~30 rows per ms → `lost_rows == 0`.
+  - `test_echo_complete_frame`: start the server on localhost and send a 960×540 frame → the same frame comes back, `lost_packets == 0`.
+  - `test_lost_packets_dont_stall`: send a frame with 5 % of the packets dropped and 10 packets swapped in order, then the next frame → both frames come back within 200 ms, the first with `lost_packets` == the drop count.
+  - `test_late_packet_ignored`: after frame N+1 has started, send a packet of frame N → it is ignored and counted, and frame N+1 still comes back intact.
+  - `test_paced_frame`: send a full 960×540 frame at ~20 packets per ms → `lost_packets == 0`.
+  - `test_client_restart`: stop client, start new one with frame_id 0 → results flow again within 1 s.
+  - `test_bad_packet`: index or length out of range → dropped, nothing written outside frame buffer.
   - `test_no_board_no_hang`: a `UdpBackend` pointed at a port nobody listens on → `submit` returns immediately and a "no board" status is emitted within 1 s; once the server starts, results flow again. On localhost a closed port returns ICMP, so a connect()ed UDP socket raises ConnectionRefusedError; a real unplug is silence. Handle both.
 - [ ] **Step 2: Run them:** `python -m pytest host -v` and `make -C sw/sobel_server test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the protocol on both sides, the server's frame-completion rule (all rows arrived, or a row of a newer frame_id, or poll timeout; missing rows keep their last value; drop the frame if busy), one-thread `poll()` loop on UDP + UIO, and `UdpBackend` (rx thread, timeout, paced rows). Set `SO_RCVBUF` ≥ 2–4 MB (and `net.core.rmem_max`) on both ends.
+- [ ] **Step 3: Implement** the protocol on both sides, the server's frame-completion rule (all packets arrived, or a packet of a newer frame_id, or poll timeout; missing pixels keep their last value; drop the frame if busy), one-thread `poll()` loop on UDP + UIO, and `UdpBackend` (rx thread, timeout, paced packets). Set `SO_RCVBUF` ≥ 2–4 MB (and `net.core.rmem_max`) on both ends.
 - [ ] **Step 4: Run the tests again** (same commands). Expected: PASS on the PC (localhost).
 - [ ] **Step 5: On the board** (the Task 6 loopback bitstream still loaded, so the PL FIFO echoes): cross-compile, `scp` the binary, run it, and point the GUI's `UdpBackend` at 10.10.0.10. Expected (gray view: the color LUT garbles echoed gray): left == right at 960×540@30 and low loss in the stats.
 - [ ] **Step 6: Commit.**
 
 **Read:** `man recvmmsg`, `man 7 udp` (SO_RCVBUF), PetaLinux SDK (`petalinux-build --sdk`, `sdk.sh`).
-**Pitfalls:** host endianness vs documented byte order (explicit pack/unpack not struct casts). frame_id wraparound. PC sending faster than board can echo (pace with GUI timer). Unpaced frame = ~4.5 ms burst at ~120k pkt/s -> overflows default ~200 KB socket buffers (pace rows over frame period).
+**Pitfalls:** host endianness vs documented byte order (explicit pack/unpack not struct casts). frame_id wraparound. PC sending faster than board can echo (pace with GUI timer). Unpaced frame = ~4.5 ms burst at ~120k pkt/s -> overflows default ~200 KB socket buffers (pace packets, ~20 per ms).
 **Done when:** GUI shows board-echoed video at target rate and loss tests pass.
 
 ### Task 9: Real core, FPGA backend, verify mode
@@ -303,7 +335,7 @@ Failure modes outside happy path that bite in live demo. Each has test in owning
 - Modify: `scripts/tcl/create_project.tcl` (`sobel_ip_top` replaces the FIFO)
 - Modify: `linux/project-spec/.../system-user.dtsi` (add the `sobel_ip_top` node as `generic-uio`)
 - Create: `sw/sobel_server/regs.c/.h` (UIO mmap of the register file, offsets from `docs/registers.md`)
-- Modify: `sw/sobel_server/main.c` (row header config changed → write fields, COMMIT; then `dma_start`; STATUS ← CYCLES/FRAME_COUNT/err; `dma_start` gains `cfg`, `dma_done` gains `cycles`)
+- Modify: `sw/sobel_server/main.c` (packet header config changed → write fields, COMMIT; then `dma_start`; STATUS ← CYCLES/FRAME_COUNT/err; `dma_start` gains `cfg`, `dma_done` gains `cycles`)
 - Modify: `host/app.py`, `host/udp_backend.py` (an FPGA mode; a verify checkbox runs `process` on the same gray frame and shows the mismatch count and a diff image)
 
 **Interfaces:**
@@ -311,7 +343,7 @@ Failure modes outside happy path that bite in live demo. Each has test in owning
 
 - [ ] **Step 1: Write the failing check** `host/test_verify.py::test_verify_counts_mismatches`: feed the verify function a model output with 3 flipped pixels → it reports 3. Run: `python -m pytest host -v`. Expected: FAIL.
 - [ ] **Step 2: Implement** verify, config/STATUS handling and the new bitstream. Run the test again → PASS.
-- [ ] **Step 3: On hardware:** in verify mode, test 3 still images × all 8 configurations → **0 mismatching pixels** each. Count only frames with lost_rows = 0 in both directions (a lost row also causes mismatches).
+- [ ] **Step 3: On hardware:** in verify mode, test 3 still images × all 8 configurations → **0 mismatching pixels** each. Count only frames with `lost_packets` = 0 in both directions (a lost packet also causes mismatches).
 - [ ] **Step 4: Live:** play a YouTube region at 960×540 and check: target fps; switching kernel or blur mid-stream never tears a frame; pulling the cable shows "no board" and recovers when you plug it back in.
 - [ ] **Step 5: Commit.**
 

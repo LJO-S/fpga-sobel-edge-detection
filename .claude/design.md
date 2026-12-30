@@ -24,7 +24,7 @@ Reference paper: `docs/references/Sobel-on-FPGA-1.pdf` (Ravichandran et al., Sen
 - Live parameters: blur on/off, kernel variant, threshold, strength gain, output format.
 - Target: **960×540 at 30 fps** (16:9. two panels side by side fill 1080p width). Resolution = runtime
   setting. 640×480 fallback.
-- GUI stats: achieved fps, round-trip latency, lost rows/frames, FPGA core cycles per frame
+- GUI stats: achieved fps, round-trip latency, lost packets/frames, FPGA core cycles per frame
   (-> µs and theoretical max fps), active config, link throughput.
 - Learning targets: AXI-Stream pipeline design, AXI DMA, AXI-Lite registers, **embedded Linux on
   Zynq** (PetaLinux, device tree, UIO, DMA buffers from userspace), UDP streaming.
@@ -36,7 +36,7 @@ than 1280 px; reliable (TCP) frame delivery; custom kernel driver (stretch goal 
 
 ## Anti-goals (would count as failure even if it "works")
 
-- Demo stutters or freezes on lost packet. Degrade to missing row, never stall.
+- Demo stutters or freezes on lost packet. Degrade to stale pixels, never stall.
 - GUI hangs when board unplugged or not responding.
 - Parameter change silently doesn't take effect or tears frame halfway.
 - Project stalls in build-system trouble. PetaLinux bring-up = own early milestone so it fails fast.
@@ -51,7 +51,7 @@ than 1280 px; reliable (TCP) frame delivery; custom kernel driver (stretch goal 
   session is **X11** (screen capture with `mss` works. would not on Wayland).
 - PC wired NIC `enp9s0` is 1 Gb/s, currently internet uplink on 192.168.1.0/24. WiFi also up on
   same subnet.
-- Bandwidth math (8-bit gray each direction): 960×540@30 ≈ 125 Mbit/s ≈ 16k row-packets/s;
+- Bandwidth math (8-bit gray each direction): 960×540@30 ≈ 125 Mbit/s ≈ 10.8k packets/s at 1440 pixels each;
   1280×720@30 ≈ 221 Mbit/s; RGB would be ×3. **Link and A9 packet rate set frame rate
   not PL.** (1 px/clk: 960×540 frame takes 4.1 ms in core at 125 MHz, 3.6 ms at 142.857 MHz.)
 - Follow conventions in user's other projects (`../fpga-filters`, `../audio-spectrum-analyzer`):
@@ -81,12 +81,12 @@ than 1280 px; reliable (TCP) frame delivery; custom kernel driver (stretch goal 
 
 ```
 PC (PySide6)                      PS (PetaLinux, C app)                   PL (VHDL, 1 clock)
-capture/scale ─ rgb2gray ─ UDP ─▶ recvmmsg → rows into u-dma-buf RX buf
+capture/scale ─ rgb2gray ─ UDP ─▶ recvmmsg → pixels into u-dma-buf RX buf
                                   frame complete → sync for device ─────▶ AXI DMA MM2S ─▶ sobel_core
                                                                           AXI DMA S2MM ◀─┘
                                   UIO IRQ / poll → sync for CPU ◀───────
-show side-by-side ◀──────── UDP ─ sendmmsg result rows + STATUS packet
-config (in row header) ──── UDP ─▶ UIO mmap register writes ────────────▶ pending regs → core latches at frame start
+show side-by-side ◀──────── UDP ─ sendmmsg result packets + STATUS packet
+config (in pkt header) ──── UDP ─▶ UIO mmap register writes ────────────▶ pending regs → core latches at frame start
 ```
 
 ### Decisions (user)
@@ -123,22 +123,31 @@ config (in row header) ──── UDP ─▶ UIO mmap register writes ──�
   - Blur stage always runs. Bypass = mux center pixel. Constant latency. Flush always 3W+3.
   - WIDTH > 2048: garbage pixels, no hang. SW rejects.
   - Board server: one thread. `poll()` on UDP + UIO. `dma_start()`/`dma_done()`. Poll timeout = frame timeout.
-  - PC paces rows (~30 per ms). Raise `rmem_max` on both ends.
+  - PC paces packets (~20 per ms). Raise `rmem_max` on both ends.
   - PetaLinux (Task 5) right after Task 2.
-  - Config in every row header, no CONFIG packet. GUI live, no apply button.
+  - Config in every packet header, no CONFIG packet. GUI live, no apply button.
   - PS writes + commits only if config differs from last written. First frame after app start always writes.
+- **Packet layout** (2026-12-29): **1440 pixels per packet** instead of one row. Header has packet index.
+  Position = index × 1440. Last packet of frame may be shorter. 960×540 = 360 packets.
+  - Why: board CPU cost is per packet, not per byte. iperf3 on board: 13.7k packets/s each way without loss.
+    One row per packet needs 16.2k at 30 fps, 1440 pixels needs 10.8k. Measured 0 loss both ways
+    at that rate (`docs/network.md`).
+  - 1440 + 32 B header = 1472 = largest UDP payload at MTU 1500. Header max 32 B.
+  - Lost packet = 1.5 rows of stale pixels. Count packets, not rows.
+  - Payload size is one constant on both ends, so going back is easy.
+  - Not proven yet: CPU time left for copy + DMA in real server. Measure in Task 8.
 
 ### Proposals from Claude (yours to accept, change or reject; not decided until you say so)
-- **Network:** direct cable PC↔Zybo on own subnet (PC `enp9s0` static 10.10.0.1/24, board
-  10.10.0.10). PC keeps internet over WiFi. Fallback: board on home router with free static
+- **Network:** direct cable PC↔Zybo on own subnet (PC USB-Ethernet dongle static 10.10.0.1/24, board
+  10.10.0.10). PC keeps internet on `enp9s0`. Set up and working 2026-12-29. Fallback: board on home router with free static
   192.168.1.x address. UDP one port each way.
-- **Protocol:** one image row per UDP packet (widths ≤ 1280 fit one 1500-byte MTU packet). Small
-  little-endian header: type, frame_id, row, width, height, config. Packet types:
-  `ROW` (PC→board), `RESULT_ROW` (board→PC), `STATUS` (board→PC once per frame: cycles, lost
-  rows, frame count). Exact byte layout left to builder.
+- **Protocol:** 1440 pixels per packet (decided, see above). Small
+  little-endian header: type, session id, frame_id, packet index, width, height, config. Packet types:
+  `PIXELS` (PC→board), `RESULT` (board→PC), `STATUS` (board→PC once per frame: cycles, lost
+  packets, frame count). Names and exact byte layout left to builder.
 - **Frame handling on PS:** three frame buffers in `u-dma-buf` region (receiving / in DMA / sending).
-  Frame processed when all rows arrived *or* when row of newer frame_id arrives.
-  Missing rows stay at last value and count as lost. PL still busy -> board drops frame
+  Frame processed when all packets arrived *or* when packet of newer frame_id arrives.
+  Missing pixels stay at last value. Missing packets count as lost. PL still busy -> board drops frame
   not queue. PC paces frames with timer at target fps.
 - **Linux side:** PetaLinux 2023.2 project from Vivado XSA. Device tree: AXI DMA and register
   file as `generic-uio` nodes (with S2MM interrupt), `u-dma-buf` node ~16 MB (6 frame buffers

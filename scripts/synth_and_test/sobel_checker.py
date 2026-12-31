@@ -91,11 +91,12 @@ class frame:
         self.beats = self.beats or self.w * self.h
 
 
-def image_frame(a_path):
+def image_frame(a_path, a_blur):
     img = sobel.rgb2gray(sobel.load_image(a_path))
-    return frame(img.shape[1], img.shape[0], img=img, cfg=Config())
+    return frame(img.shape[1], img.shape[0], img=img, cfg=Config(BLUR=a_blur))
 
 
+# frames to be tested
 FRAMES = [
     frame(64, 48),
     frame(64, 48, hi=255, gap=30, stall=30),
@@ -123,9 +124,20 @@ FRAMES = [
     frame(16, 12, hi=255, cfg=Config(THRESHOLD=4096, GAIN_SHIFT=0, OUT_FMT=1)),
     frame(64, 48, hi=1, cfg=Config(THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=0)),
     frame(64, 48, hi=255, cfg=Config(THRESHOLD=0, GAIN_SHIFT=8, OUT_FMT=0)),
+    frame(
+        64,
+        48,
+        hi=255,
+        gap=30,
+        stall=30,
+        cfg=Config(BLUR=True, THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=0),
+    ),
+    frame(64, 48, hi=255, cfg=Config(BLUR=True, THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1)),
+    frame(8, 8, hi=255, cfg=Config(BLUR=True, THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1)),
+    frame(16, 12),
 ]
 FRAMES_960 = [frame(960, 540)]
-FRAMES_LENA = [image_frame(LENA)]
+FRAMES_LENA = [image_frame(LENA, blur) for blur in (False, True)]
 
 
 class core_checker:
@@ -194,7 +206,8 @@ class core_checker:
         if a_end[1] != err:
             msgs.append(f"err count actual={a_end[1]} vs expected={err}")
         if not (f.gap or f.stall or f.hold):
-            cycles = f.beats + 2 * f.w + 2 + 11
+            # latency through entire pipeline
+            cycles = f.beats + 3 * f.w + 3 + 15
             if a_end[2] != cycles:
                 msgs.append(f"cycles actual={a_end[2]} vs expected={cycles}")
         return msgs
@@ -224,17 +237,18 @@ class core_checker:
             start = end + 1
             msgs = self.check_frame(f, img, seg[:, 1], seg[:, 2], ev[end])
             if f.img is not None and len(seg) == f.w * f.h:
-                self.save(out, img, seg[:, 1].reshape(f.h, f.w))
+                name = "sobel_core_blur.png" if f.cfg.BLUR else "sobel_core.png"
+                self.save(out / name, img, seg[:, 1].reshape(f.h, f.w))
             for m in msgs:
                 print(f"Frame {n} {f.w}x{f.h}: {m}")
             ok = ok and not msgs
         return ok
 
-    def save(self, a_out, a_in, a_px):
+    def save(self, a_path, a_in, a_px):
         from PIL import Image
 
         from scripts.model.preview import colorize
 
         color = (colorize(a_px) * 255).astype(np.uint8)
         grey = np.repeat(a_in[..., None], 3, axis=2)
-        Image.fromarray(np.hstack([grey, color])).save(a_out / "sobel_core.png")
+        Image.fromarray(np.hstack([grey, color])).save(a_path)

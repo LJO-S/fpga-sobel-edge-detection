@@ -43,8 +43,6 @@ architecture rtl of sobel_core is
     -------------------
     -- kind of arbitrary, but 64 is ok given pipeline latency
     constant C_FIFO_DEPTH : natural := 64;
-    -- TODO sobel_8d will need 2
-    constant C_BORDER : natural := 1;
     -------------------
     -- Types
     -------------------
@@ -65,26 +63,31 @@ architecture rtl of sobel_core is
     signal w_flush_valid     : std_logic;
     signal w_fifo_count      : natural range 0 to C_FIFO_DEPTH;
     signal r_flush_count     : unsigned(r_current_cfg.img_width'length + 2 - 1 downto 0) := (others => '0');
-    signal w_flush_len       : unsigned(r_current_cfg.img_width'length + 2 - 1 downto 0);
-    signal r_frame_done      : std_logic := '0';
+    signal r_flush_len       : unsigned(r_current_cfg.img_width'length + 2 - 1 downto 0);
+    signal r_frame_done      : std_logic            := '0';
+    signal r_border_size     : unsigned(1 downto 0) := "01";
     -- pipeline
-    signal w_line_buffer_data_out   : t_array_of_slv(0 to 4)(7 downto 0);
-    signal w_line_buffer_valid_out  : std_logic;
-    signal w_window_5x5_data_out    : t_array_of_array_of_slv(0 to 4)(0 to 4)(7 downto 0);
-    signal w_window_5x5_valid_out   : std_logic;
-    signal w_sobel_2d_magnitude_out : std_logic_vector(11 downto 0);
-    signal w_sobel_2d_dir_out       : std_logic_vector(2 downto 0);
-    signal w_sobel_2d_valid_out     : std_logic;
-    signal w_sobel_magnitude_out    : std_logic_vector(11 downto 0);
-    signal w_sobel_dir_out          : std_logic_vector(2 downto 0);
-    signal w_sobel_valid_out        : std_logic;
+    signal w_line_buffer_a_data_out  : t_array_of_slv(0 to 2)(7 downto 0);
+    signal w_line_buffer_b_data_out  : t_array_of_slv(0 to 4)(7 downto 0);
+    signal w_line_buffer_a_valid_out : std_logic;
+    signal w_line_buffer_b_valid_out : std_logic;
+    signal w_window_5x5_data_out     : t_array_of_array_of_slv(0 to 4)(0 to 4)(7 downto 0);
+    signal w_window_5x5_valid_out    : std_logic;
+    signal w_sobel_2d_magnitude_out  : std_logic_vector(11 downto 0);
+    signal w_sobel_2d_dir_out        : std_logic_vector(2 downto 0);
+    signal w_sobel_2d_valid_out      : std_logic;
+    signal w_sobel_magnitude_out     : std_logic_vector(11 downto 0);
+    signal w_sobel_dir_out           : std_logic_vector(2 downto 0);
+    signal w_sobel_valid_out         : std_logic;
+    signal w_blur_data_out           : std_logic_vector(7 downto 0);
+    signal w_blur_valid_out          : std_logic;
     -- output
     signal w_postproc_pixel_out    : std_logic_vector(7 downto 0);
     signal w_postproc_valid_out    : std_logic;
     signal w_sobel_clean_valid_out : std_logic;
     signal w_border                : std_logic;
-    signal r_drop_count            : unsigned(w_flush_len'range)              := (others => '0');
-    signal r_pending               : unsigned(w_flush_len'range)              := (others => '0');
+    signal r_drop_count            : unsigned(r_flush_len'range)              := (others => '0');
+    signal r_pending               : unsigned(r_flush_len'range)              := (others => '0');
     signal r_x                     : unsigned(r_current_cfg.img_width'range)  := (others => '0');
     signal r_y                     : unsigned(r_current_cfg.img_height'range) := (others => '0');
     signal r_fifo_wr_en            : std_logic                                := '0';
@@ -111,20 +114,39 @@ begin
 
     m_axis_tdata <= w_pixel_data_out(7 downto 0);
     m_axis_tlast <= w_pixel_data_out(8);
-    -- A center pixel in a 5x5 grid needs +2 pixels (columns) and +2 whole rows...
-    -- ... a flush pushes the last pixel out of the pipeline
-    w_flush_len <= resize(unsigned(r_current_cfg.img_width) & '0', r_current_cfg.img_width'length + 2) + 2;
     -- =============================================================================
     p_control : process (clk)
     begin
         if rising_edge(clk) then
-            -- Default
+            -----------------
+            -- default
+            -----------------
             r_frame_done <= '0';
-            -- Fetch input data
+
+            -----------------
+            -- flush len &
+            -- border
+            -----------------
+            -- A center pixel in a 5x5 grid needs +2 pixels (columns) and +2 whole rows &
+            -- the 3x3 blur needs +1 pixel and +1 whole row
+            -- ... a flush pushes the last pixel out of the pipeline with 3W+3 pixels
+            r_flush_len <= (
+                shift_left(resize(unsigned(r_current_cfg.img_width), r_current_cfg.img_width'length + 2), 1) +
+                resize(unsigned(r_current_cfg.img_width), r_current_cfg.img_width'length + 2)
+                + 3
+                );
+
+            r_border_size <= to_unsigned(1, r_border_size'length) + ("" & r_current_cfg.blur) + ("" & r_current_cfg.kernel);
+
+            -----------------
+            -- Fetch input
+            -----------------
             r_pixel_data  <= s_axis_tdata;
             r_pixel_valid <= w_pixel_valid_in or w_flush_valid;
 
+            -----------------
             -- Control FSM
+            -----------------
             case s_ctrl is
                     ------------------------------------------------
                 when IDLE                =>
@@ -145,7 +167,7 @@ begin
                 when FLUSH =>
                     if (w_flush_valid = '1') then
                         r_flush_count <= r_flush_count + 1;
-                        if (r_flush_count >= w_flush_len - 1) then
+                        if (r_flush_count >= r_flush_len - 1) then
                             s_ctrl <= DRAIN;
                         end if;
                     end if;
@@ -169,11 +191,12 @@ begin
         end if;
     end process p_control;
     -- =============================================================================
-    line_buffer_inst : entity work.line_buffer
+    -- 3x line buffer
+    line_buffer_a_inst : entity work.line_buffer
         generic map(
             G_DATA_DEPTH   => 2048,
             G_DATA_WIDTH   => 8,
-            G_BUFFER_DEPTH => 4
+            G_BUFFER_DEPTH => (3 - 1)
         )
         port map
         (
@@ -182,8 +205,38 @@ begin
             i_line_width  => unsigned(r_current_cfg.img_width),
             i_pixel_data  => r_pixel_data,
             i_pixel_valid => r_pixel_valid,
-            o_line_data   => w_line_buffer_data_out,
-            o_line_valid  => w_line_buffer_valid_out
+            o_line_data   => w_line_buffer_a_data_out,
+            o_line_valid  => w_line_buffer_a_valid_out
+        );
+    -- =============================================================================
+    blur_3x3_inst : entity work.blur_3x3
+        port map
+        (
+            clk            => clk,
+            reset          => reset,
+            i_enable       => r_current_cfg.blur,
+            i_column_data  => w_line_buffer_a_data_out,
+            i_column_valid => w_line_buffer_a_valid_out,
+            o_pixel        => w_blur_data_out,
+            o_valid        => w_blur_valid_out
+        );
+    -- =============================================================================
+    -- 5x line buffer
+    line_buffer_b_inst : entity work.line_buffer
+        generic map(
+            G_DATA_DEPTH   => 2048,
+            G_DATA_WIDTH   => 8,
+            G_BUFFER_DEPTH => (5 - 1)
+        )
+        port map
+        (
+            clk           => clk,
+            reset         => reset,
+            i_line_width  => unsigned(r_current_cfg.img_width),
+            i_pixel_data  => w_blur_data_out,
+            i_pixel_valid => w_blur_valid_out,
+            o_line_data   => w_line_buffer_b_data_out,
+            o_line_valid  => w_line_buffer_b_valid_out
         );
     -- =============================================================================
     window_5x5_inst : entity work.window_5x5
@@ -194,8 +247,8 @@ begin
         (
             clk                => clk,
             reset              => reset,
-            i_column_data      => w_line_buffer_data_out,
-            i_column_valid     => w_line_buffer_valid_out,
+            i_column_data      => w_line_buffer_b_data_out,
+            i_column_valid     => w_line_buffer_b_valid_out,
             o_window_5x5_data  => w_window_5x5_data_out,
             o_window_5x5_valid => w_window_5x5_valid_out
         );
@@ -240,14 +293,14 @@ begin
             o_valid      => w_postproc_valid_out
         );
     -- =============================================================================
-    -- Dropping the first 2W + 2 results
-    w_sobel_clean_valid_out <= w_postproc_valid_out when r_drop_count >= w_flush_len else '0';
+    -- Dropping the first 3W + 3 results
+    w_sobel_clean_valid_out <= w_postproc_valid_out when (r_drop_count >= r_flush_len) else '0';
     -- Border detect
     w_border <= '1' when (
-        r_x < C_BORDER) or
-        (r_x >= unsigned(r_current_cfg.img_width) - C_BORDER) or
-        (r_y < C_BORDER) or
-        (r_y >= unsigned(r_current_cfg.img_height) - C_BORDER) else '0';
+        r_x < r_border_size) or
+        (r_x >= unsigned(r_current_cfg.img_width) - r_border_size) or
+        (r_y < r_border_size) or
+        (r_y >= unsigned(r_current_cfg.img_height) - r_border_size) else '0';
     -- =============================================================================
     p_output : process (clk)
     begin
@@ -255,7 +308,7 @@ begin
             ---------------------
             -- Drop initial garbage pixels
             ---------------------
-            if (w_postproc_valid_out = '1') and (r_drop_count < w_flush_len) then
+            if (w_postproc_valid_out = '1') and (r_drop_count < r_flush_len) then
                 r_drop_count <= r_drop_count + 1;
             end if;
 

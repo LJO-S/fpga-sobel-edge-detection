@@ -28,15 +28,7 @@ petalinux-package --wic --bootfiles "BOOT.BIN boot.scr image.ub" --size 512M,2G
 ## Task 3: post-proc, blur, 8-dir (sim only)
 Goal: core honours whole `Config` and stays bit-exact.
 
-Done: part 1 `post_processing.vhd`, part 2 tests (config per frame from `frames.txt`, cycle formula `2W + 2 + 11`)
-
-### 3. Blur
-- [ ] 2 line buffers (`line_buffer` with `G_BUFFER_DEPTH` 2) + 3x3 window
-- [ ] `[1 2 1; 2 4 2; 1 2 1] >> 4` (truncate)
-- [ ] Always runs. Off = center pixel with same latency
-- [ ] `w_flush_len` = 3W + 3. Update cycle formula in checker
-- [ ] `C_BORDER` -> signal: std 1, 8-dir 2, +1 if blur
-- [ ] Beats in flight must stay under 32 (half FIFO)
+Done: part 1 `post_processing.vhd`, part 2 tests (config per frame from `frames.txt`, cycle formula `3W + 3 + 15`), part 3 blur (`blur_3x3.vhd`, 4 frames + Lena)
 
 ### 4. `sobel_8d.vhd`
 - [ ] Same ports and latency (4 clk) as `sobel_2d`
@@ -47,7 +39,7 @@ Done: part 1 `post_processing.vhd`, part 2 tests (config per frame from `frames.
 
 ### 5. Finish
 - [ ] All 8 combos of kernel, blur and out_fmt with 30 % gaps and stalls
-- [ ] Synth: WNS >= 0. If tight -> register `w_flush_len`
+- [ ] Synth: WNS >= 0
 
 ## Later
 - [ ] Task 6: DMA loopback from Linux (PetaLinux rebuild [PC]). First `petalinux-build --sdk` for ARM compiler

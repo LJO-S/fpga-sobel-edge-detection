@@ -145,6 +145,23 @@ FRAMES_LENA = [
     for blur, kernel in ((False, 0), (True, 0), (True, 1))
 ]
 
+# order fixed by tb_sobel_top
+CFG_TOP = [
+    Config(BLUR=True, KERNEL=1, THRESHOLD=300, GAIN_SHIFT=3, OUT_FMT=0),
+    Config(BLUR=False, KERNEL=0, THRESHOLD=100, GAIN_SHIFT=2, OUT_FMT=1),
+]
+FRAMES_TOP = [
+    frame(64, 48, hi=255, cfg=CFG_TOP[0]),
+    frame(40, 30, hi=255, gap=30, stall=30, cfg=CFG_TOP[1]),
+    frame(64, 48, hi=255, cfg=CFG_TOP[0]),
+    frame(40, 30, hi=255, beats=777, abort=1, cfg=CFG_TOP[1]),
+    frame(40, 30, hi=255, cfg=CFG_TOP[1]),
+    frame(16, 12, beats=16 * 11),
+    frame(16, 12, hold=1),
+    frame(64, 48, hi=255, beats=777, abort=1, cfg=CFG_TOP[0]),
+    frame(40, 30, hi=255, cfg=CFG_TOP[1]),
+]
+
 
 class core_checker:
     """

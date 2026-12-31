@@ -4,6 +4,7 @@ Done:
 - Task 1: model
 - Task 2: `sobel_core` bit-exact in sim
 - Task 3: post-proc, blur, 8-dir. Core honours whole `Config`, all 8 combos of kernel, blur and out_fmt bit-exact. Cycles = `beats + 3W + 3 + 15`. WNS 1.96 ns at 125 MHz
+- Task 4: `sobel_top` (regs + core), tested over AXI-Lite and AXI-Stream. Must stay VHDL-93, Vivado block design rejects 2008 top
 
 `[PC]` = only on PC. Rest works on laptop too
 
@@ -30,6 +31,5 @@ petalinux-package --wic --bootfiles "BOOT.BIN boot.scr image.ub" --size 512M,2G
 
 ## Later
 - [ ] Task 6: DMA loopback from Linux (PetaLinux rebuild [PC]). First `petalinux-build --sdk` for ARM compiler
-- [ ] Task 4: `sobel_ip_top`
 - [ ] Tasks 7-10: GUI, UDP server, real core on board, polish
   - Task 8: 1440 pixels per packet (decided). Plan and pitfalls in roadmap

@@ -38,6 +38,7 @@ from scripts.synth_and_test.sobel_checker import (
     FRAMES,
     FRAMES_960,
     FRAMES_LENA,
+    FRAMES_TOP,
 )
 
 
@@ -111,10 +112,9 @@ lib = VU.add_library("lib")
 # ============================================================
 # Add sources
 for src_file in src_dir.rglob("*.vhd"):
-    if src_file.stem.startswith("sobel_top"):
-        # TEMP: sobel_top excluded until it compiles
-        continue
-    lib.add_source_files(src_file)
+    # Vivado block design rejects a VHDL-2008 top
+    std = "93" if src_file.stem == "sobel_top" else None
+    lib.add_source_files(src_file, vhdl_standard=std)
 
 # ============================================================
 # Add testbenches
@@ -190,6 +190,14 @@ for _name, _frames in (("frames", FRAMES), ("960x540", FRAMES_960)):
 _core = core_checker(FRAMES_LENA)
 lib.test_bench("sobel_core_tb").test("image").add_config(
     name="lena", pre_config=_core.pre_config, post_check=_core.post_check
+)
+
+# -----------------
+# Top
+# -----------------
+_top = core_checker(FRAMES_TOP)
+lib.test_bench("sobel_top_tb").add_config(
+    name="axi", pre_config=_top.pre_config, post_check=_top.post_check
 )
 
 # ============================================================

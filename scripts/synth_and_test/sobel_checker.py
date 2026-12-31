@@ -1,5 +1,6 @@
 import numpy as np
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 
 from scripts.model import sobel
@@ -91,9 +92,10 @@ class frame:
         self.beats = self.beats or self.w * self.h
 
 
-def image_frame(a_path, a_blur):
+def image_frame(a_path, a_blur, a_kernel):
     img = sobel.rgb2gray(sobel.load_image(a_path))
-    return frame(img.shape[1], img.shape[0], img=img, cfg=Config(BLUR=a_blur))
+    cfg = Config(BLUR=a_blur, KERNEL=a_kernel)
+    return frame(img.shape[1], img.shape[0], img=img, cfg=cfg)
 
 
 # frames to be tested
@@ -112,32 +114,36 @@ FRAMES = [
     frame(16, 12),
     frame(16, 12, abort=2),
     frame(16, 12),
-    frame(
-        64,
-        48,
-        hi=255,
-        gap=30,
-        stall=30,
-        cfg=Config(THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=0),
-    ),
     frame(64, 48, hi=255, cfg=Config(THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=1)),
     frame(16, 12, hi=255, cfg=Config(THRESHOLD=4096, GAIN_SHIFT=0, OUT_FMT=1)),
     frame(64, 48, hi=1, cfg=Config(THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=0)),
     frame(64, 48, hi=255, cfg=Config(THRESHOLD=0, GAIN_SHIFT=8, OUT_FMT=0)),
-    frame(
-        64,
-        48,
-        hi=255,
-        gap=30,
-        stall=30,
-        cfg=Config(BLUR=True, THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=0),
-    ),
     frame(64, 48, hi=255, cfg=Config(BLUR=True, THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1)),
     frame(8, 8, hi=255, cfg=Config(BLUR=True, THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1)),
+    *[
+        frame(
+            64,
+            48,
+            hi=255,
+            gap=30,
+            stall=30,
+            cfg=Config(BLUR=b, KERNEL=k, THRESHOLD=100, GAIN_SHIFT=3, OUT_FMT=o),
+        )
+        for b, k, o in product((False, True), (0, 1), (0, 1))
+    ],
+    frame(
+        8,
+        8,
+        hi=255,
+        cfg=Config(BLUR=True, KERNEL=1, THRESHOLD=0, GAIN_SHIFT=0, OUT_FMT=1),
+    ),
     frame(16, 12),
 ]
 FRAMES_960 = [frame(960, 540)]
-FRAMES_LENA = [image_frame(LENA, blur) for blur in (False, True)]
+FRAMES_LENA = [
+    image_frame(LENA, blur, kernel)
+    for blur, kernel in ((False, 0), (True, 0), (True, 1))
+]
 
 
 class core_checker:
@@ -237,8 +243,8 @@ class core_checker:
             start = end + 1
             msgs = self.check_frame(f, img, seg[:, 1], seg[:, 2], ev[end])
             if f.img is not None and len(seg) == f.w * f.h:
-                name = "sobel_core_blur.png" if f.cfg.BLUR else "sobel_core.png"
-                self.save(out / name, img, seg[:, 1].reshape(f.h, f.w))
+                name = "sobel_core" + "_blur" * f.cfg.BLUR + "_8d" * f.cfg.KERNEL
+                self.save(out / f"{name}.png", img, seg[:, 1].reshape(f.h, f.w))
             for m in msgs:
                 print(f"Frame {n} {f.w}x{f.h}: {m}")
             ok = ok and not msgs

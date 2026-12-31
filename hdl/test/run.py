@@ -170,10 +170,14 @@ for _depth in (2, 4):
 # -----------------
 # Kernel
 # -----------------
-_checker = kernel_checker(0)
-lib.test_bench("kernel_tb").add_config(
-    name="sobel_2d", pre_config=_checker.pre_config, post_check=_checker.post_check
-)
+for _kernel, _name in enumerate(("sobel_2d", "sobel_8d")):
+    _checker = kernel_checker(_kernel)
+    lib.test_bench("kernel_tb").add_config(
+        name=_name,
+        generics=dict(G_KERNEL=_kernel),
+        pre_config=_checker.pre_config,
+        post_check=_checker.post_check,
+    )
 
 # -----------------
 # Core

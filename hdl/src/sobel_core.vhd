@@ -76,6 +76,9 @@ architecture rtl of sobel_core is
     signal w_sobel_2d_magnitude_out  : std_logic_vector(11 downto 0);
     signal w_sobel_2d_dir_out        : std_logic_vector(2 downto 0);
     signal w_sobel_2d_valid_out      : std_logic;
+    signal w_sobel_8d_magnitude_out  : std_logic_vector(11 downto 0);
+    signal w_sobel_8d_dir_out        : std_logic_vector(2 downto 0);
+    signal w_sobel_8d_valid_out      : std_logic;
     signal w_sobel_magnitude_out     : std_logic_vector(11 downto 0);
     signal w_sobel_dir_out           : std_logic_vector(2 downto 0);
     signal w_sobel_valid_out         : std_logic;
@@ -136,6 +139,8 @@ begin
                 + 3
                 );
 
+            -- note: this little ""& trick is a shenanigan to create an array from std_logic 
+            -- ... though in vhdl-2008 u can add unsigned+std_logics 
             r_border_size <= to_unsigned(1, r_border_size'length) + ("" & r_current_cfg.blur) + ("" & r_current_cfg.kernel);
 
             -----------------
@@ -253,6 +258,7 @@ begin
             o_window_5x5_valid => w_window_5x5_valid_out
         );
     -- =============================================================================
+    -- SOBEL 2-DIRECTIONAL
     sobel_2d_inst : entity work.sobel_2d
         generic map(
             G_INPUT_DATA_WIDTH  => 8,
@@ -268,14 +274,34 @@ begin
             o_dir              => w_sobel_2d_dir_out,
             o_valid            => w_sobel_2d_valid_out
         );
-    -- TODO add sobel_8d here
+    -- SOBEL 8-DIRECTIONAL
+    sobel_8d_inst : entity work.sobel_8d
+        generic map(
+            G_INPUT_DATA_WIDTH  => 8,
+            G_OUTPUT_DATA_WIDTH => 12
+        )
+        port map
+        (
+            clk                => clk,
+            reset              => reset,
+            i_matrix_5x5_data  => w_window_5x5_data_out,
+            i_matrix_5x5_valid => w_window_5x5_valid_out,
+            o_magnitude        => w_sobel_8d_magnitude_out,
+            o_dir              => w_sobel_8d_dir_out,
+            o_valid            => w_sobel_8d_valid_out
+        );
     -- =============================================================================
-    -- TODO add sobel_8d mux here
     p_sobel_mux : process (all)
     begin
-        w_sobel_magnitude_out <= w_sobel_2d_magnitude_out;
-        w_sobel_dir_out       <= w_sobel_2d_dir_out;
-        w_sobel_valid_out     <= w_sobel_2d_valid_out;
+        if (r_current_cfg.kernel = '1') then
+            w_sobel_magnitude_out <= w_sobel_8d_magnitude_out;
+            w_sobel_dir_out       <= w_sobel_8d_dir_out;
+            w_sobel_valid_out     <= w_sobel_8d_valid_out;
+        else
+            w_sobel_magnitude_out <= w_sobel_2d_magnitude_out;
+            w_sobel_dir_out       <= w_sobel_2d_dir_out;
+            w_sobel_valid_out     <= w_sobel_2d_valid_out;
+        end if;
     end process p_sobel_mux;
     -- =============================================================================
     post_processing_inst : entity work.post_processing
